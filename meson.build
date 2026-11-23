@@ -9,7 +9,7 @@ project('devices', 'cpp',
   license: 'MIT',
   )
 
-groov_sub = subproject('generic-registeroperation-optimizer')
+groov_sub = subproject('generic-register-operation-optimizer')
 groov_dep = groov_sub.get_variable('groov_dep')
 
 inc = include_directories('include')
