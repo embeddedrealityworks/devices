@@ -4,16 +4,20 @@ project('devices', 'cpp',
     'cpp_std=c++23',
     'cpp_eh=none',
     'cpp_rtti=false',
+    'warning_level=3',
     ],
   meson_version: '>=1.12',
   license: 'MIT',
   )
 
-groov_sub = subproject('generic-register-operation-optimizer')
-groov_dep = groov_sub.get_variable('groov_dep')
-
-inc = include_directories('include')
+# hal: the bus interfaces (hal::i2c_bus), groov and async.
+hal_dep = subproject('hal').get_variable('hal_dep')
 
 devices_dep = declare_dependency(
-  include_directories: inc,
+  include_directories: include_directories('include'),
+  dependencies: hal_dep,
   )
+
+if not meson.is_subproject() and not meson.is_cross_build()
+  subdir('tests')
+endif
