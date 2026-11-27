@@ -1,6 +1,8 @@
 // The SSD1306 groov bus on a mock I2C bus that records each transfer.
 #include <hal/device/ssd1306.hpp>
 
+#include <async/start_detached.hpp>
+#include <async/then.hpp>
 #include <boost/ut.hpp>
 
 #include <cstdint>
@@ -25,7 +27,17 @@ struct mock_i2c : hal::i2c_base {
   }
 };
 
-using oled = hal::device::ssd1306<mock_i2c>;
+// Interrupt writes: begin_write records, the test plays the ISR.
+struct irq_i2c : mock_i2c {
+  static constexpr auto tx_trigger = stdx::ct_string{"oled_test_tx"};
+  static void begin_write(std::uint8_t addr, std::span<std::uint8_t const> tx) {
+    to = addr;
+    sent.emplace_back(tx.begin(), tx.end());
+  }
+};
+
+using oled     = hal::device::ssd1306<mock_i2c>;
+using irq_oled = hal::device::ssd1306<irq_i2c>;
 } // namespace
 
 auto main() -> int {
@@ -69,6 +81,20 @@ auto main() -> int {
     expect(sent[1] == bytes{0x00, 0x22, 0, 7});
     expect(sent[2].size() == 1025_u and sent[2][0] == 0x40);
     expect(sent[2][1] == 0x01 and sent[2][1024] == 0x80);
+  };
+
+  "async_show sends the window, then the frame from the interrupt"_test = [] {
+    sent.clear();
+    irq_oled::frame f{};
+    f.set(0, 0);
+    bool       done    = false;
+    auto const started = async::start_detached(
+      irq_oled::async_show(f) | async::then([&] { done = true; }));
+    expect(static_cast<bool>(started));
+    expect(sent.size() == 3_u and not done);
+    expect(sent[2].size() == 1025_u and sent[2][1] == 0x01);
+    irq_i2c{}.complete_write({});
+    expect(done);
   };
 
   "a NACK comes back as the result"_test = [] {

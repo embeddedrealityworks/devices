@@ -9,7 +9,12 @@ bus is a transfer on that interface.
   settings are groov writes: `oled::write("invert.on"_f = true)`. `init()`
   runs the power-on sequence, `show(frame)` sends a frame buffer, drawn with
   `set(x, y)` and `text(x, y, "...")` (`<hal/device/font5x7.hpp>`, ASCII
-  0x20 to 0x7E).
+  0x20 to 0x7E). On a bus with interrupts (`hal::irq_i2c_bus`),
+  `async_show(frame)` is a sender that sends the frame from the bus ISRs.
+- `hal::device::mcp4822<Spi, Cs, {gain}>` (`<hal/device/mcp4822.hpp>`): dual
+  12-bit SPI DAC, a `hal::dac_device` like an on-chip DAC
+  (`write_millivolts(0, 1000 * mV, 1 * ms)`); each channel a write-only groov
+  register (one 16-bit command word, CS around it), `shutdown(channel)`.
 
 Host tests (`tests/`) check the bytes each groov write puts on a mock bus:
 

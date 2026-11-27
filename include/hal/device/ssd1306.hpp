@@ -6,6 +6,7 @@
 //   using oled = hal::device::ssd1306<hal::i2c<mcu::i2c1>>;  // address 0x3C
 //   oled::init();
 //   oled::frame f{};  f.set(10, 20);  f.text(0, 0, "hello");  oled::show(f);
+//   async::start_detached(oled::async_show(f));   // a bus with interrupts
 //   groov::sync_write(oled::regs("invert.on"_f = true));     // or oled::write(...)
 //
 // The SSD1306 is not register-addressed: it takes command bytes, some with
@@ -13,17 +14,15 @@
 // embedded set, the value is ORed into the opcode (display on: 0xAE | 1),
 // otherwise the opcode is followed by the value's bytes, low byte first.
 // Pixels are not registers: show() sends a frame buffer as display data.
+#include <hal/device/detail/groov_bus.hpp>
 #include <hal/device/font5x7.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
 #include <hal/time.hpp>
 
-#include <async/just_result_of.hpp>
-#include <async/let_error.hpp>
-#include <async/let_value.hpp>
 #include <async/just.hpp>
-#include <async/sync_wait.hpp>
-#include <async/then.hpp>
+#include <async/just_result_of.hpp>
+#include <async/let_value.hpp>
 #include <async/variant_sender.hpp>
 #include <groov/groov.hpp>
 #include <stdx/ct_string.hpp>
@@ -66,11 +65,8 @@ namespace ssd1306_detail {
                }
                return I2c{}.write(Address, tx, timeout);
              }) |
-             async::let_value([](result<> r) {
-               return async::make_variant_sender(
-                 r.has_value(), [] { return async::just(); },
-                 [e = r.error_or(Error::bus)] { return async::just_error(e); });
-             });
+             async::let_value(
+               [](result<> r) { return detail::from_result(r); });
     }
 
     // Write-only over I2C: no reads.
@@ -122,16 +118,6 @@ namespace ssd1306_detail {
     cmd16<"pages", 0x22, groov::field<"start", u8, 7, 0>,
           groov::field<"end", u8, 15, 8>>>;
 
-  // A groov write as a result: the bus error, if any.
-  auto sync(async::sender auto &&s) -> result<> {
-    auto r = static_cast<decltype(s) &&>(s) |
-             async::then([] { return result<>{}; }) |
-             async::let_error([](Error e) {
-               return async::just(result<>{std::unexpected(e)});
-             }) |
-             async::sync_wait();
-    return r ? stdx::get<0>(*r) : std::unexpected(Error::bus);
-  }
 } // namespace ssd1306_detail
 
 template <i2c_bus I2c, std::uint8_t Address = 0x3C>
@@ -178,7 +164,7 @@ struct ssd1306 {
 
   // Settings from groov field values, e.g. write("invert.on"_f = true).
   static auto write(auto &&...fields) -> result<> {
-    return ssd1306_detail::sync(
+    return detail::sync(
       groov::write(regs(static_cast<decltype(fields) &&>(fields)...)));
   }
 
@@ -207,19 +193,35 @@ struct ssd1306 {
     return {};
   }
 
-  // The whole frame, at 100 kHz about 95 ms.
+  // The whole frame, at 100 kHz about 95 ms, at 400 kHz about 25 ms.
   static auto show(frame const &f) -> result<> {
-    using namespace groov::literals;
     using namespace mp_units::si::unit_symbols;
+    if (auto r = whole_screen(); not r) {
+      return r;
+    }
+    return I2c{}.write(Address, f.bytes, 200 * ms);
+  }
+
+  // show() as a sender: the frame goes out from the bus interrupts, and f
+  // must stay unchanged until it completes. The two short window commands
+  // before it are still polled.
+  static auto async_show(frame const &f)
+    requires irq_i2c_bus<I2c>
+  {
+    auto const r = whole_screen();
+    return async::make_variant_sender(
+      r.has_value(), [&f] { return I2c{}.async_write(Address, f.bytes); },
+      [e = r.error_or(Error::bus)] { return async::just_error(e); });
+  }
+
+private:
+  static auto whole_screen() -> result<> {
+    using namespace groov::literals;
     if (auto r = write("columns.start"_f = 0, "columns.end"_f = width - 1);
         not r) {
       return r;
     }
-    if (auto r = write("pages.start"_f = 0, "pages.end"_f = height / 8 - 1);
-        not r) {
-      return r;
-    }
-    return I2c{}.write(Address, f.bytes, 200 * ms);
+    return write("pages.start"_f = 0, "pages.end"_f = height / 8 - 1);
   }
 };
 
