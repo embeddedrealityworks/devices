@@ -15,7 +15,24 @@ bus is a transfer on that interface.
   12-bit SPI DAC, a `hal::dac_device` like an on-chip DAC
   (`write_millivolts(0, 1000 * mV, 1 * ms)`); each channel a write-only groov
   register (one 16-bit command word, CS around it), `shutdown(channel)`.
+- `hal::device::ili9488<Spi, Cs, Dc, Rst, Clock>` (`<hal/device/ili9488.hpp>`):
+  480x320 TFT on 4-wire SPI (e.g. DIS03501R), landscape, 18-bit colour.
+  No frame buffer: `fill(x, y, w, h, rgb)` and `text(x, y, "...", fg, bg,
+  scale)` draw straight to the panel; `init()` resets it (Clock is a
+  `hal::monotonic_clock` for the delays).
 
-Host tests (`tests/`) check the bytes each groov write puts on a mock bus:
+- `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
+  (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and
+  sets 100 Hz / 10 Hz continuous, `accel()` in mg, `mag()` in 1.5 mgauss
+  counts, each a `hal::device::xyz`.
+- `hal::device::i3g4250d<Spi, Cs>` (`<hal/device/i3g4250d.hpp>`): gyroscope on
+  SPI (mode 3); `init()` checks WHO_AM_I and powers it at 100 Hz, `rate()` in
+  8.75 mdps counts.
+
+Register-addressed devices use the groov buses in `detail/groov_bus.hpp`:
+`i2c_regs<I2c, Address>` and `st_spi_regs<Spi, Cs>` (address byte with read
+and auto-increment bits).
+
+Host tests (`tests/`) check the bytes each driver puts on a mock bus:
 
     meson setup build && meson test -C build
