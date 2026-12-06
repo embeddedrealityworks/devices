@@ -68,5 +68,6 @@ Testing/
 .cache/
 
 # meson subprojects: only the wraps are tracked
+.meson-subproject-wrap-hash.txt
 subprojects/*
 !subprojects/*.wrap
