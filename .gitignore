@@ -70,4 +70,6 @@ Testing/
 # meson subprojects: only the wraps are tracked
 .meson-subproject-wrap-hash.txt
 subprojects/*
-!subprojects/*.wrap
+!subprojects/ut.wrap
+!subprojects/generic-register-operation-optimizer.wrap
+!subprojects/hal.wrap
