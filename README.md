@@ -65,6 +65,18 @@ bus is a transfer on that interface.
   temperature_sensor alone on a `hal::onewire_bus`, VDD-powered; checks the
   scratchpad CRC.
 
+- `hal::device::mcp2515<Spi, Cs, Clock, Osc, can_config>`
+  (`<hal/device/mcp2515.hpp>`): CAN controller, a `hal::can_bus`; bit
+  timing from the crystal at compile time, every frame received, polled.
+
+- `hal::device::nrf24l01<Spi, Cs, Ce, Clock>` (`<hal/device/nrf24l01.hpp>`):
+  2.4 GHz radio, a `hal::packet_radio`; 32-byte payloads with a length byte
+  (31 bytes a packet), no auto-ack.
+
+- `hal::device::sx1276<Spi, Cs, Clock, Sf = 7, BwKhz = 125>`
+  (`<hal/device/sx1276.hpp>`): LoRa radio on PA_BOOST, a
+  `hal::packet_radio`; explicit header, CR 4/5, payload CRC.
+
 - `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
   (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and
   sets 100 Hz / 10 Hz continuous, `accel()` in mg, `mag()` in 1.5 mgauss
