@@ -54,6 +54,17 @@ bus is a transfer on that interface.
   `hal::flash_memory` (erase writes 0xFF over a page; ACK polling after
   each page write); a settings store or a small stage.
 
+- `hal::device::bme280<I2c, Address = 0x76>` (`<hal/device/bme280.hpp>`):
+  temperature, pressure and humidity (the sensor.hpp concepts) through
+  Bosch's integer compensation; normal mode, a sample every 125 ms.
+
+- `hal::device::mpu6050<I2c, Address = 0x68>` (`<hal/device/mpu6050.hpp>`):
+  acceleration (+-2 g), angular rate (+-250 °/s) and die temperature.
+
+- `hal::device::ds18b20<Bus, Clock>` (`<hal/device/ds18b20.hpp>`): a
+  temperature_sensor alone on a `hal::onewire_bus`, VDD-powered; checks the
+  scratchpad CRC.
+
 - `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
   (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and
   sets 100 Hz / 10 Hz continuous, `accel()` in mg, `mag()` in 1.5 mgauss
