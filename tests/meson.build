@@ -1,6 +1,6 @@
 ut_dep = subproject('ut').get_variable('boostut_dep')
 
-foreach name : ['i3g4250d', 'ili9488', 'lsm303agr', 'mcp4xxx', 'ssd1306']
+foreach name : ['i3g4250d', 'ili9488', 'lsm303agr', 'mcp4xxx', 'ssd1306', 'st7789', 'sh1106', 'hd44780', 'pca9685', 'ws2812', 'ft6206']
   test(name, executable(name + '_test', name + '_test.cpp',
     dependencies: [devices_dep, ut_dep],
     # GCC: stdx::type_map has a lambda base.

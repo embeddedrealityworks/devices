@@ -22,7 +22,27 @@ bus is a transfer on that interface.
   480x320 TFT on 4-wire SPI (e.g. DIS03501R), landscape, 18-bit colour.
   No frame buffer: `fill(x, y, w, h, rgb)` and `text(x, y, "...", fg, bg,
   scale)` draw straight to the panel; `init()` resets it (Clock is a
-  `hal::monotonic_clock` for the delays).
+  `hal::monotonic_clock` for the delays). A `hal::pixel_display` of
+  `hal::rgb888`.
+- `hal::device::st7789<Spi, Cs, Dc, Rst, Clock, W = 240, H = 320, XOff, YOff>`
+  (`<hal/device/st7789.hpp>`): the 240x320 and 240x240 IPS TFTs, RGB565, a
+  `hal::pixel_display`. Both TFTs share the MIPI DCS part
+  (`detail/mipi_dcs.hpp`): window, `fill`, `blit`, `text`, clipping.
+- `hal::device::sh1106<I2c, Address = 0x3C>` (`<hal/device/sh1106.hpp>`): the
+  1.3 inch 128x64 OLEDs; the SSD1306's commands and frame, sent page by page
+  at the SH1106's 2-column offset. Both OLEDs are also `hal::pixel_display`s
+  of `hal::mono`: `fill`/`blit` draw into a canvas that `flush(t)` sends.
+- `hal::device::hd44780<I2c, Clock, Address = 0x27, Columns = 16, Rows = 2>`
+  (`<hal/device/hd44780.hpp>`): character LCDs behind a PCF8574 backpack,
+  4-bit mode, a `hal::text_display`.
+- `hal::device::pca9685<I2c, Clock, Frequency, Address = 0x40>`
+  (`<hal/device/pca9685.hpp>`): 16-channel 12-bit PWM; `duty(channel,
+  permille, t)`, with full-on and full-off at 1000 and 0.
+- `hal::device::ws2812<Spi, N>` (`<hal/device/ws2812.hpp>`): WS2812B/SK6812
+  LEDs on MOSI at about 3.2 MHz, four SPI bits a data bit, a
+  `hal::led_strip`; use an SPI with a DMA write.
+- `hal::device::ft6206<I2c, Address = 0x38>` (`<hal/device/ft6206.hpp>`):
+  capacitive touch, a `hal::touch_panel` (the first point).
 
 - `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
   (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and

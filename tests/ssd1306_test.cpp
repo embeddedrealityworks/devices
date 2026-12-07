@@ -37,6 +37,7 @@ struct irq_i2c : mock_i2c {
 };
 
 using oled     = hal::device::ssd1306<mock_i2c>;
+static_assert(hal::pixel_display<oled>);
 using irq_oled = hal::device::ssd1306<irq_i2c>;
 } // namespace
 

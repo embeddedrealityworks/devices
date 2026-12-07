@@ -51,6 +51,7 @@ struct mock_clock : hal::clock_base {
 using lcd = hal::device::ili9488<mock_spi, mock_pin<'L', 'H'>{},
                                  mock_pin<'c', 'd'>{}, mock_pin<'r', 'R'>{},
                                  mock_clock>;
+static_assert(hal::pixel_display<lcd>);
 
 void reset() {
   wire.clear();
@@ -94,6 +95,13 @@ auto main() -> int {
     expect(lcd::fill(0, 0, 100, 1, lcd::red).has_value());
     // CS, CASET and RASET (c + op + d + 8 hex), RAMWR (c2Cd), 100 pixels, CS
     expect(wire.size() == 1 + 12 + 12 + 4 + 100 * 6 + 1) << wire.size();
+  };
+
+  "pixel_display fill: the same bytes as the old fill"_test = [] {
+    reset();
+    expect(lcd::fill(hal::rect{1, 2, 2, 1}, {0x12, 0x34, 0x56}, 10 * ms).has_value());
+    expect(wire == "L" "c2Ad00010002" "c2Bd00020002" "c2Cd" "123456123456" "H")
+      << wire;
   };
 
   "text: one 6x8 cell a character, fg on bg"_test = [] {

@@ -16,6 +16,7 @@
 // Pixels are not registers: show() sends a frame buffer as display data.
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/device/font5x7.hpp>
+#include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
 #include <hal/time.hpp>
@@ -27,6 +28,7 @@
 #include <groov/groov.hpp>
 #include <stdx/ct_string.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -116,22 +118,19 @@ namespace ssd1306_detail {
     cmd16<"columns", 0x21, groov::field<"start", u8, 7, 0>,
           groov::field<"end", u8, 15, 8>>,
     cmd16<"pages", 0x22, groov::field<"start", u8, 7, 0>,
-          groov::field<"end", u8, 15, 8>>>;
+          groov::field<"end", u8, 15, 8>>,
+    // Page addressing (SSD1306 mode 2, the SH1106's only mode).
+    flag<"page", 0xB0, groov::field<"index", u8, 2, 0>>,
+    flag<"column_low", 0x00, groov::field<"nibble", u8, 3, 0>>,
+    flag<"column_high", 0x10, groov::field<"nibble", u8, 3, 0>>>;
 
-} // namespace ssd1306_detail
-
-template <i2c_bus I2c, std::uint8_t Address = 0x3C>
-struct ssd1306 {
-  static constexpr unsigned width  = 128;
-  static constexpr unsigned height = 64;
-
-  static constexpr auto regs =
-    ssd1306_detail::group<ssd1306_detail::bus<I2c, Address>>{};
-
-  // A frame buffer: one bit per pixel, bytes are 8-row columns of a page.
-  // Byte 0 is the control byte for display data (0x40), so show() sends it
-  // in one transfer.
+  // A 128x64 frame buffer: one bit per pixel, bytes are 8-row columns of a
+  // page. Byte 0 is the control byte for display data (0x40), so show()
+  // sends it in one transfer.
   struct frame {
+    static constexpr unsigned width  = 128;
+    static constexpr unsigned height = 64;
+
     std::array<std::uint8_t, 1 + (width * height / 8)> bytes{0x40};
 
     void set(unsigned x, unsigned y, bool on = true) {
@@ -161,6 +160,54 @@ struct ssd1306 {
       return x;
     }
   };
+
+  // hal::pixel_display for a panel with a frame in the MCU: fill and blit
+  // draw into canvas, flush sends it with Panel::send(frame, t).
+  template <typename Panel>
+  struct canvas_display {
+    using pixel = mono;
+    static constexpr std::uint16_t width  = frame::width;
+    static constexpr std::uint16_t height = frame::height;
+
+    static inline frame canvas{}; // what flush() sends
+
+    static auto fill(rect r, pixel c, milliseconds) -> result<> {
+      int const y1 = std::min<int>(r.y + r.height, height), x1 = std::min<int>(r.x + r.width, width);
+      for (int y = std::max<int>(r.y, 0); y < y1; ++y) {
+        for (int x = std::max<int>(r.x, 0); x < x1; ++x) {
+          canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), c.on);
+        }
+      }
+      return {};
+    }
+
+    static auto blit(rect r, std::span<pixel const> px, milliseconds) -> result<> {
+      if (px.size() != std::size_t{r.width} * r.height) {
+        return std::unexpected(Error::bus);
+      }
+      for (unsigned i = 0; i < px.size(); ++i) {
+        int const x = r.x + static_cast<int>(i % r.width), y = r.y + static_cast<int>(i / r.width);
+        if (x >= 0 and y >= 0) {
+          canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), px[i].on);
+        }
+      }
+      return {};
+    }
+
+    static auto flush(milliseconds t) -> result<> { return Panel::send(canvas, t); }
+  };
+
+} // namespace ssd1306_detail
+
+template <i2c_bus I2c, std::uint8_t Address = 0x3C>
+struct ssd1306 : ssd1306_detail::canvas_display<ssd1306<I2c, Address>> {
+  static constexpr std::uint16_t width  = ssd1306_detail::frame::width;
+  static constexpr std::uint16_t height = ssd1306_detail::frame::height;
+
+  static constexpr auto regs =
+    ssd1306_detail::group<ssd1306_detail::bus<I2c, Address>>{};
+
+  using frame = ssd1306_detail::frame; // set(x, y), text(x, y, "..."), show(f)
 
   // Settings from groov field values, e.g. write("invert.on"_f = true).
   static auto write(auto &&...fields) -> result<> {
@@ -193,13 +240,21 @@ struct ssd1306 {
     return {};
   }
 
+  // hal::pixel_display: init(); the commands have their own timeout.
+  static auto init(milliseconds) -> result<> { return init(); }
+
   // The whole frame, at 100 kHz about 95 ms, at 400 kHz about 25 ms.
   static auto show(frame const &f) -> result<> {
     using namespace mp_units::si::unit_symbols;
+    return send(f, 200 * ms);
+  }
+
+  // show() with a timeout for the frame transfer; flush() sends canvas so.
+  static auto send(frame const &f, milliseconds t) -> result<> {
     if (auto r = whole_screen(); not r) {
       return r;
     }
-    return I2c{}.write(Address, f.bytes, 200 * ms);
+    return I2c{}.write(Address, f.bytes, t);
   }
 
   // show() as a sender: the frame goes out from the bus interrupts, and f
