@@ -49,6 +49,10 @@ bus is a transfer on that interface.
 - `hal::device::sd_spi<Spi, Cs, Clock>` (`<hal/device/sd_spi.hpp>`): SD
   card in SPI mode (SDSC v1/v2, SDHC/SDXC), a `hal::block_device` for
   fatfs; init with the bus at 100-400 kHz.
+- `hal::device::at24cxx<I2c, Clock, Bytes, Page, Address = 0x50>`
+  (`<hal/device/at24cxx.hpp>`): I2C EEPROM, 24C01 to 24CM02, a
+  `hal::flash_memory` (erase writes 0xFF over a page; ACK polling after
+  each page write); a settings store or a small stage.
 
 - `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
   (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and
