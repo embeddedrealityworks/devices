@@ -68,10 +68,12 @@ bus is a transfer on that interface.
 - `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
   (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and
   sets 100 Hz / 10 Hz continuous, `accel()` in mg, `mag()` in 1.5 mgauss
-  counts, each a `hal::device::xyz`.
+  counts, each a `hal::device::xyz`; `acceleration(t)` (mm/s²) and
+  `magnetic_field(t)` (nT) make it a `hal::accelerometer` and
+  `hal::magnetometer`.
 - `hal::device::i3g4250d<Spi, Cs>` (`<hal/device/i3g4250d.hpp>`): gyroscope on
   SPI (mode 3); `init()` checks WHO_AM_I and powers it at 100 Hz, `rate()` in
-  8.75 mdps counts.
+  8.75 mdps counts; `angular_rate(t)` in m°/s makes it a `hal::gyroscope`.
 
 Register-addressed devices use the groov buses in `detail/groov_bus.hpp`:
 `i2c_regs<I2c, Address>` and `st_spi_regs<Spi, Cs>` (address byte with read

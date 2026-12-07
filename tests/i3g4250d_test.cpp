@@ -47,6 +47,7 @@ using gyro = hal::device::i3g4250d<mock_spi, mock_cs{}>;
 
 auto main() -> int {
   using namespace boost::ut;
+  using namespace erworks::hal::units;
 
   "init: WHO_AM_I read, then CTRL_REG1 0x0F (100 Hz, on, XYZ)"_test = [] {
     wire.clear();
@@ -72,5 +73,9 @@ auto main() -> int {
     auto const w = gyro::rate();
     expect(wire == "LE8H") << wire;
     expect(w.has_value() and w->x == 16 and w->y == -16 and w->z == -32768);
+    static_assert(hal::gyroscope<gyro>);
+    auto const g = gyro::angular_rate(1 * ms);
+    auto v = [](auto q) { return q.numerical_value_in(q.unit); };
+    expect(g.has_value() and v(g->x) == 140 and v(g->y) == -140 and v(g->z) == -286'720); // 8.75 m°/s a count
   };
 }

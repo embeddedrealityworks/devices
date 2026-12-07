@@ -8,9 +8,11 @@
 //   imu::init();                    // checks WHO_AM_I, 100 Hz, continuous
 //   auto a = imu::accel();          // mg, +-2 g
 //   auto m = imu::mag();            // counts of 1.5 mgauss
+//   imu::acceleration(t), imu::magnetic_field(t): hal::accelerometer, hal::magnetometer
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
+#include <hal/sensor.hpp>
 
 #include <groov/groov.hpp>
 
@@ -115,6 +117,25 @@ struct lsm303agr {
   // The magnetic field in counts of 1.5 mgauss.
   static auto mag() -> result<xyz> {
     return burst(mag_address, 0x68); // OUTX_L_REG_M; increments by itself
+  }
+
+  /// Acceleration in mm/s²: a hal::accelerometer.
+  static auto acceleration(milliseconds) -> result<vec3<mm_per_s2>> {
+    return accel().transform([](xyz const &a) {
+      auto mm = [](std::int32_t mg) {
+        return mg * 980'665 / 100'000 * (mp_units::si::milli<mp_units::si::metre> /
+                                         (mp_units::si::second * mp_units::si::second));
+      };
+      return vec3<mm_per_s2>{mm(a.x), mm(a.y), mm(a.z)};
+    });
+  }
+
+  /// The magnetic field in nT (150 a count): a hal::magnetometer.
+  static auto magnetic_field(milliseconds) -> result<vec3<nanotesla>> {
+    return mag().transform([](xyz const &m) {
+      auto nt = [](std::int32_t c) { return c * 150 * mp_units::si::nano<mp_units::si::tesla>; };
+      return vec3<nanotesla>{nt(m.x), nt(m.y), nt(m.z)};
+    });
   }
 
 private:

@@ -51,6 +51,7 @@ void ids() {
 
 auto main() -> int {
   using namespace boost::ut;
+  using namespace erworks::hal::units;
 
   "init: both WHO_AM_I, then CTRL1/CTRL4 and CFG_A/CFG_C"_test = [] {
     ids();
@@ -78,6 +79,10 @@ auto main() -> int {
     }
     auto const a = imu::accel();
     expect(a.has_value() and a->x == 1000 and a->y == -16 and a->z == 0);
+    static_assert(hal::accelerometer<imu> and hal::magnetometer<imu>);
+    auto const s = imu::acceleration(1 * ms);
+    auto v = [](auto q) { return q.numerical_value_in(q.unit); };
+    expect(s.has_value() and v(s->x) == 9806 and v(s->y) == -156 and v(s->z) == 0); // mg x 9.80665
   };
 
   "mag: a burst from OUTX_L_REG_M, raw counts"_test = [] {
@@ -88,5 +93,8 @@ auto main() -> int {
     }
     auto const m = imu::mag();
     expect(m.has_value() and m->x == 1 and m->y == -2 and m->z == 0x1234);
+    auto const f = imu::magnetic_field(1 * ms);
+    auto v = [](auto q) { return q.numerical_value_in(q.unit); };
+    expect(f.has_value() and v(f->x) == 150 and v(f->y) == -300 and v(f->z) == 699'000); // 150 nT a count
   };
 }

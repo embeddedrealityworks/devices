@@ -11,6 +11,7 @@
 //   auto w = gyro::rate();         // counts of 8.75 mdps
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/error.hpp>
+#include <hal/sensor.hpp>
 #include <hal/spi.hpp>
 
 #include <groov/groov.hpp>
@@ -65,6 +66,16 @@ struct i3g4250d {
       return std::unexpected(r.error());
     }
     return detail::to_xyz(rx);
+  }
+
+  /// The angular rate, 8.75 m°/s a count at +-245 °/s: a hal::gyroscope.
+  static auto angular_rate(milliseconds) -> result<vec3<mdeg_per_s>> {
+    return rate().transform([](xyz const &r) {
+      auto md = [](std::int32_t c) {
+        return c * 875 / 100 * (mp_units::si::milli<mp_units::si::degree> / mp_units::si::second);
+      };
+      return vec3<mdeg_per_s>{md(r.x), md(r.y), md(r.z)};
+    });
   }
 };
 
