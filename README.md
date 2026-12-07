@@ -43,6 +43,12 @@ bus is a transfer on that interface.
   `hal::led_strip`; use an SPI with a DMA write.
 - `hal::device::ft6206<I2c, Address = 0x38>` (`<hal/device/ft6206.hpp>`):
   capacitive touch, a `hal::touch_panel` (the first point).
+- `hal::device::w25qxx<Spi, Cs, Clock, Kb>` (`<hal/device/w25qxx.hpp>`):
+  SPI NOR flash up to 16 MB, a `hal::flash_memory` (4 KB sectors, programs
+  split at 256-byte pages); a firmware-update stage or settings store.
+- `hal::device::sd_spi<Spi, Cs, Clock>` (`<hal/device/sd_spi.hpp>`): SD
+  card in SPI mode (SDSC v1/v2, SDHC/SDXC), a `hal::block_device` for
+  fatfs; init with the bus at 100-400 kHz.
 
 - `hal::device::lsm303agr<I2c>` (`<hal/device/lsm303agr.hpp>`): accelerometer
   (0x19) and magnetometer (0x1E) on I2C; `init()` checks both WHO_AM_I and
