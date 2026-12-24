@@ -69,17 +69,14 @@ struct chip_model {
 };
 chip_model chip;
 
-struct spi : hal::spi_base {
-  static auto transfer(std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx, hal::milliseconds)
-    -> hal::result<> {
-    chip.run(tx, rx);
-    return {};
-  }
-};
+using spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> hal::result<> {
+  chip.run(tx, rx);
+  return {};
+}>;
 constexpr mock::pin<'L', 'H'> cs{};
 
-using can    = dev::mcp2515<spi, cs, mock::clock, 8'000'000, {.bitrate = 500'000 * Hz}>;
-using loop16 = dev::mcp2515<spi, cs, mock::clock, 16'000'000, {.bitrate = 500'000 * Hz, .mode = hal::CanMode::loopback}>;
+using can    = dev::mcp2515<spi, cs, 8'000'000, {.bitrate = 500'000 * Hz}>;
+using loop16 = dev::mcp2515<spi, cs, 16'000'000, {.bitrate = 500'000 * Hz, .mode = hal::CanMode::loopback}>;
 static_assert(hal::can_bus<can>);
 
 constexpr hal::can_frame std_frame{.id = 0x123, .dlc = 2, .data = {0xAB, 0xCD}};
@@ -108,7 +105,7 @@ auto main() -> int {
   "init: reset, CNF3..CNF1, receive any, normal mode"_test = [] {
     chip = {};
     mock::wire.clear();
-    expect(can::init().has_value());
+    expect(mock::wait(can::init()).has_value());
     expect(chip.regs[0x28] == 0x01 and chip.regs[0x29] == 0x8A and chip.regs[0x2A] == 0x00);
     expect(chip.regs[0x60] == 0x64 and chip.regs[0x70] == 0x60);
     expect((chip.regs[0x0E] >> 5) == 0);
@@ -119,7 +116,7 @@ auto main() -> int {
   "init: no chip times out"_test = [] {
     chip         = {};
     chip.present = false;
-    expect(can::init().error() == hal::Error::timeout);
+    expect(mock::wait(can::init()).error() == hal::Error::timeout);
   };
 
   "ids: standard, extended and remote survive the buffer layout"_test = [] {
@@ -132,22 +129,22 @@ auto main() -> int {
   "loopback: send, then the same frame comes back"_test = [] {
     chip          = {};
     chip.loopback = true;
-    expect(loop16::init().has_value());
+    expect(mock::wait(loop16::init()).has_value());
     expect((chip.regs[0x0E] >> 5) == 2);
-    expect(loop16::send(ext_frame, 10 * ms).has_value());
-    auto const f = loop16::receive(10 * ms);
+    expect(mock::wait(loop16::send(ext_frame)).has_value());
+    auto const f = mock::wait(loop16::receive());
     expect(f.has_value() and *f == ext_frame);
-    expect(loop16::receive(10 * ms).error() == hal::Error::timeout);
+    expect(mock::wait(loop16::receive(), 10 * ms).error() == hal::Error::timeout);
   };
 
   "send: no ACK times out and aborts the request"_test = [] {
     chip       = {};
     chip.acked = false;
-    expect(can::init().has_value());
-    expect(can::send(std_frame, 10 * ms).error() == hal::Error::timeout);
+    expect(mock::wait(can::init()).has_value());
+    expect(mock::wait(can::send(std_frame), 10 * ms).error() == hal::Error::timeout);
     expect((chip.regs[0x30] & 0x08) == 0);
     hal::can_frame bad = std_frame;
     bad.dlc            = 9;
-    expect(can::send(bad, 10 * ms).error() == hal::Error::denied);
+    expect(mock::wait(can::send(bad)).error() == hal::Error::denied);
   };
 }

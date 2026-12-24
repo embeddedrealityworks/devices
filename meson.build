@@ -10,12 +10,13 @@ project('devices', 'cpp',
   license: 'MIT',
   )
 
-# hal: the bus interfaces (hal::i2c_bus), groov and async.
+# hal: the bus and device interfaces, and async.
 hal_dep = subproject('hal').get_variable('hal_dep')
+groov_dep = subproject('generic-register-operation-optimizer').get_variable('groov_dep')
 
 devices_dep = declare_dependency(
   include_directories: include_directories('include'),
-  dependencies: hal_dep,
+  dependencies: [hal_dep, groov_dep],
   )
 
 if not meson.is_subproject()

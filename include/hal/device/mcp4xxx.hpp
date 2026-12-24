@@ -6,9 +6,9 @@
 ///
 /// @code
 /// constexpr hal::pin<mcu::gpiob, 12> dac_cs{};
-/// using dac = hal::device::mcp4802<hal::spi<mcu::spi2>, dac_cs>;
+/// using dac = hal::device::mcp4802<bus, dac_cs>; // bus: a hal::spi
 /// dac::init();                                      // CS high
-/// auto r = dac{}.write_millivolts(0, 1000 * mV, 1 * ms);
+/// dac{}.write_millivolts(0, 1000 * mV) | async::start_detached();
 /// @endcode
 ///
 /// The parts differ in resolution, channels and reference (aliases below):
@@ -24,20 +24,21 @@
 /// in 11-4, 10 bits in 11-2). /LDAC tied low: the output follows when CS
 /// goes up.
 #include <hal/dac.hpp>
-#include <hal/device/detail/groov_bus.hpp>
+#include <hal/device/detail/bus.hpp>
 #include <hal/error.hpp>
+#include <hal/gpio.hpp>
 #include <hal/spi.hpp>
-#include <hal/time.hpp>
+#include <hal/units.hpp>
 
+#include <async/concepts.hpp>
 #include <async/just.hpp>
-#include <async/just_result_of.hpp>
-#include <async/let_value.hpp>
+#include <async/variant_sender.hpp>
 #include <groov/groov.hpp>
 #include <stdx/ct_string.hpp>
 
-#include <array>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 namespace erworks::hal::device {
 /// @addtogroup mcp4xxx
@@ -58,27 +59,10 @@ struct mcp4xxx_config {
 namespace mcp4xxx_detail {
   template <typename Spi, auto Cs>
   struct bus {
-    /// shortcut: a fixed timeout, a 16-bit transfer takes microseconds; pass
-    /// dac_device's timeout through when a slow bus needs it.
-    static constexpr milliseconds timeout =
-      10 * mp_units::si::milli<mp_units::si::second>;
-
     template <stdx::ct_string, auto Mask, auto IdMask, auto IdValue>
-    static auto write(std::uint16_t addr, decltype(Mask) value)
-      -> async::sender auto {
-      return async::just_result_of([=] {
-               auto const word = static_cast<std::uint16_t>(
-                 value | IdValue | (addr << 15U));
-               std::array<std::uint8_t, 2> const tx{
-                 static_cast<std::uint8_t>(word >> 8U),
-                 static_cast<std::uint8_t>(word)};
-               Cs.write(false);
-               auto const r = Spi{}.write(tx, timeout);
-               Cs.write(true);
-               return r;
-             }) |
-             async::let_value(
-               [](result<> r) { return detail::from_result(r); });
+    static auto write(std::uint16_t addr, decltype(Mask) value) -> async::sender auto {
+      auto const word = value | IdValue | addr << 15U;
+      return detail::spi_frame<Spi, Cs>(detail::to_bytes(word >> 8U, word));
     }
 
     /// Write-only: no reads.
@@ -107,7 +91,7 @@ namespace mcp4xxx_detail {
 /// @tparam Spi the bus.
 /// @tparam Cs the chip select pin.
 /// @tparam C the part and its reference.
-template <spi_bus Spi, auto Cs, mcp4xxx_config C>
+template <spi_driver Spi, auto Cs, mcp4xxx_config C>
 struct mcp4xxx : dac_base {
   static_assert(C.bits == 8 or C.bits == 10 or C.bits == 12,
                 "mcp4xxx: 8, 10 or 12 bits");
@@ -122,80 +106,89 @@ struct mcp4xxx : dac_base {
     mcp4xxx_detail::bus<Spi, Cs>, C.bits, C.channels>{};
 
   /// CS idles high; the pin and the SPI bus are the application's to set up.
-  static void init() { Cs.write(true); }
+  static void init() { Cs.write(Level::high); }
 
   /// Channel 0 is A, 1 is B (dual parts); the code is cut to bits.
-  static auto write(unsigned channel, std::uint16_t code, milliseconds)
-    -> result<> {
+  /// Another channel is Error::bus.
+  static auto write(unsigned channel, std::uint16_t code) -> async::sender auto {
     using namespace groov::literals;
-    bool const          gain_1x = C.gain == Mcp4xxxGain::x1;
-    std::uint16_t const c = code & static_cast<std::uint16_t>((1U << bits) - 1);
-    if (channel == 0) {
-      return detail::sync(groov::write(
-        regs("a.code"_f = c, "a.active"_f = true, "a.gain_1x"_f = gain_1x,
-             "a.buffered"_f = C.buffered)));
-    }
+    constexpr bool      gain_1x = C.gain == Mcp4xxxGain::x1;
+    std::uint16_t const c       = code & static_cast<std::uint16_t>((1U << bits) - 1);
+    auto a = groov::write(regs("a.code"_f = c, "a.active"_f = true, "a.gain_1x"_f = gain_1x,
+                               "a.buffered"_f = C.buffered));
     if constexpr (channels == 2) {
-      if (channel == 1) {
-        return detail::sync(groov::write(
-          regs("b.code"_f = c, "b.active"_f = true, "b.gain_1x"_f = gain_1x,
-               "b.buffered"_f = C.buffered)));
-      }
+      return on_channel(channel, std::move(a),
+                        groov::write(regs("b.code"_f = c, "b.active"_f = true, "b.gain_1x"_f = gain_1x,
+                                          "b.buffered"_f = C.buffered)));
+    } else {
+      return on_channel(channel, std::move(a));
     }
-    return std::unexpected(Error::bus); // no such channel
   }
 
   /// The channel's output off (high impedance, 500 kOhm to ground).
-  static auto shutdown(unsigned channel) -> result<> {
+  static auto shutdown(unsigned channel) -> async::sender auto {
     using namespace groov::literals;
-    if (channel == 0) {
-      return detail::sync(groov::write(regs("a.active"_f = false)));
-    }
+    auto a = groov::write(regs("a.active"_f = false));
     if constexpr (channels == 2) {
-      if (channel == 1) {
-        return detail::sync(groov::write(regs("b.active"_f = false)));
-      }
+      return on_channel(channel, std::move(a), groov::write(regs("b.active"_f = false)));
+    } else {
+      return on_channel(channel, std::move(a));
     }
-    return std::unexpected(Error::bus);
+  }
+
+private:
+  // The channel's sender, or Error::bus without one.
+  static auto on_channel(unsigned channel, async::sender auto a, async::sender auto... b)
+    -> async::sender auto {
+    return async::make_variant_sender(
+      channel == 0, [&] { return std::move(a); },
+      [&] {
+        if constexpr (sizeof...(b) == 0) {
+          return async::just_error(Error::bus);
+        } else {
+          return async::make_variant_sender(
+            channel == 1, [&] { return (std::move(b), ...); }, [] { return async::just_error(Error::bus); });
+        }
+      });
   }
 };
 
 /// The parts. MCP48xx: internal 2.048 V reference.
-template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
+template <spi_driver Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4801 = mcp4xxx<Spi, Cs, {.bits = 8, .channels = 1, .gain = G}>;
-template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
+template <spi_driver Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4811 = mcp4xxx<Spi, Cs, {.bits = 10, .channels = 1, .gain = G}>;
-template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
+template <spi_driver Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4821 = mcp4xxx<Spi, Cs, {.bits = 12, .channels = 1, .gain = G}>;
-template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
+template <spi_driver Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4802 = mcp4xxx<Spi, Cs, {.bits = 8, .channels = 2, .gain = G}>;
-template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
+template <spi_driver Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4812 = mcp4xxx<Spi, Cs, {.bits = 10, .channels = 2, .gain = G}>;
-template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
+template <spi_driver Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4822 = mcp4xxx<Spi, Cs, {.bits = 12, .channels = 2, .gain = G}>;
 
 /// MCP49xx: Vref is the voltage on the VREF pin(s).
-template <spi_bus Spi, auto Cs, millivolts Vref,
+template <spi_driver Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4901 = mcp4xxx<Spi, Cs, {.bits = 8, .channels = 1, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;
-template <spi_bus Spi, auto Cs, millivolts Vref,
+template <spi_driver Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4911 = mcp4xxx<Spi, Cs, {.bits = 10, .channels = 1, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;
-template <spi_bus Spi, auto Cs, millivolts Vref,
+template <spi_driver Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4921 = mcp4xxx<Spi, Cs, {.bits = 12, .channels = 1, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;
-template <spi_bus Spi, auto Cs, millivolts Vref,
+template <spi_driver Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4902 = mcp4xxx<Spi, Cs, {.bits = 8, .channels = 2, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;
-template <spi_bus Spi, auto Cs, millivolts Vref,
+template <spi_driver Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4912 = mcp4xxx<Spi, Cs, {.bits = 10, .channels = 2, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;
-template <spi_bus Spi, auto Cs, millivolts Vref,
+template <spi_driver Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4922 = mcp4xxx<Spi, Cs, {.bits = 12, .channels = 2, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;

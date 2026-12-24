@@ -8,18 +8,25 @@
 /// LoRa's rate follows from them).
 ///
 /// @code
-/// using radio = hal::device::sx1276<hal::spi<mcu::spi1>, cs, hal::clock>;  // SF7, 125 kHz
-/// radio{}.init({.frequency = 868'100'000 * Hz, .power_dbm = 14}, 10 * ms);
-/// radio{}.send(packet, 1000 * ms);
-/// auto n = radio{}.receive(buf, 5000 * ms);
+/// using radio = hal::device::sx1276<bus, cs>;  // SF7, 125 kHz, bus: a hal::spi
+/// radio{}.init({.frequency = 868'100'000 * Hz, .power_dbm = 14}) | async::seq(radio{}.send(packet));
+/// radio{}.receive(buffer) | hal::timeout_after(5000 * ms); // completes with the length
 /// @endcode
 ///
-/// shortcut: polled IRQ flags (no DIO0 interrupt), no FSK modem; wire DIO0
-/// to a pin_irq when the CPU should sleep while it listens.
+/// shortcut: the IRQ flags are read every millisecond or two (no DIO0
+/// interrupt), no FSK modem; wire DIO0 to a pin interrupt when the CPU should
+/// sleep while it listens.
+#include <hal/device/detail/bus.hpp>
 #include <hal/error.hpp>
 #include <hal/radio.hpp>
+#include <hal/sender.hpp>
 #include <hal/spi.hpp>
-#include <hal/time.hpp>
+
+#include <async/concepts.hpp>
+#include <async/just.hpp>
+#include <async/let_value.hpp>
+#include <async/sequence.hpp>
+#include <async/then.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,10 +41,9 @@ namespace erworks::hal::device {
 /// An SX1276 in LoRa mode: a hal::packet_radio.
 /// @tparam Spi the bus.
 /// @tparam Cs its chip select pin.
-/// @tparam Clock times the waits.
 /// @tparam Sf spreading factor, 6 to 12.
 /// @tparam BwKhz bandwidth: 125, 250 or 500 kHz.
-template <spi_bus Spi, auto Cs, monotonic_clock Clock, unsigned Sf = 7, unsigned BwKhz = 125>
+template <spi_driver Spi, auto Cs, unsigned Sf = 7, unsigned BwKhz = 125>
 struct sx1276 {
   static_assert(Sf >= 7 and Sf <= 12, "sx1276: spreading factor 7 to 12 (SF6 needs implicit headers)");
   static_assert(BwKhz == 125 or BwKhz == 250 or BwKhz == 500, "sx1276: bandwidth 125, 250 or 500 kHz");
@@ -63,91 +69,53 @@ struct sx1276 {
 
   /// Checks the chip, then LoRa, frequency, power and modem settings,
   /// standby.
-  /// @return nothing; Error::absent when RegVersion is not 0x12; Error::denied
-  /// for a frequency off 137-1020 MHz or a power off 2-17 dBm.
-  static auto init(radio_config const &c, milliseconds) -> result<> {
-    auto const v = read_reg(version);
-    if (not v) {
-      return std::unexpected(v.error());
-    }
-    if (*v != 0x12) {
-      return std::unexpected(Error::absent);
-    }
-    auto const f = std::uint64_t{c.frequency.numerical_value_in(mp_units::si::hertz)};
-    if (f < 137'000'000U or f > 1'020'000'000U or c.power_dbm < 2 or c.power_dbm > 17) {
-      return std::unexpected(Error::denied);
-    }
-    auto const r = frf(f);
+  /// @return a sender; fails with Error::absent when RegVersion is not 0x12 and
+  /// Error::denied for a frequency off 137-1020 MHz or a power off 2-17 dBm.
+  static auto init(radio_config const &c) -> async::sender auto {
+    auto const f  = std::uint64_t{c.frequency.numerical_value_in(mp_units::si::hertz)};
+    auto const r  = frf(f);
+    bool const ok = f >= 137'000'000U and f <= 1'020'000'000U and c.power_dbm >= 2 and c.power_dbm <= 17;
     // LongRangeMode only changes in sleep.
-    for (auto [a, b] : {std::array<std::uint8_t, 2>{op_mode, sleep}, {frf_msb, static_cast<std::uint8_t>(r >> 16)},
-                        {frf_msb + 1, static_cast<std::uint8_t>(r >> 8)}, {frf_msb + 2, static_cast<std::uint8_t>(r)},
-                        {pa_config, static_cast<std::uint8_t>(0x80 | 0x70 | (c.power_dbm - 2))},
-                        {modem_config1, mc1}, {modem_config2, mc2}, {modem_config3, mc3},
-                        {fifo_tx_base, 0}, {fifo_rx_base, 0}, {op_mode, standby}}) {
-      if (auto e = write_reg(a, b); not e) {
-        return e;
-      }
-    }
-    return {};
+    std::array<std::array<std::uint8_t, 2>, 11> const settings{
+      {{op_mode, sleep}, {frf_msb, static_cast<std::uint8_t>(r >> 16)},
+       {frf_msb + 1, static_cast<std::uint8_t>(r >> 8)}, {frf_msb + 2, static_cast<std::uint8_t>(r)},
+       {pa_config, static_cast<std::uint8_t>(0x80 | 0x70 | (c.power_dbm - 2))},
+       {modem_config1, mc1}, {modem_config2, mc2}, {modem_config3, mc3},
+       {fifo_tx_base, 0}, {fifo_rx_base, 0}, {op_mode, standby}}};
+    return read_reg(version) | async::let_value([](std::uint8_t v) { return check(v == 0x12, Error::absent); }) |
+           async::seq(check(ok, Error::denied)) |
+           async::seq(detail::for_each(settings, [](auto const &s) { return write_reg(s[0], s[1]); }));
   }
 
-  /// Sends one packet (1 to 255 bytes) and waits for TxDone.
-  /// @return nothing; Error::denied for an empty or too long packet; Error::timeout.
-  static auto send(std::span<std::byte const> tx, milliseconds t) -> result<> {
-    if (tx.empty() or tx.size() > 255) {
-      return std::unexpected(Error::denied);
-    }
-    std::array<std::uint8_t, 256> b{fifo | 0x80};
-    std::transform(tx.begin(), tx.end(), b.begin() + 1, [](std::byte x) { return static_cast<std::uint8_t>(x); });
-    for (auto [a, v] : {std::array<std::uint8_t, 2>{op_mode, standby}, {fifo_addr_ptr, 0},
-                        {payload_length, static_cast<std::uint8_t>(tx.size())}}) {
-      if (auto e = write_reg(a, v); not e) {
-        return e;
-      }
-    }
-    if (auto e = frame(std::span{b}.first(tx.size() + 1), {}); not e) {
-      return e;
-    }
-    if (auto e = write_reg(op_mode, transmit); not e) {
-      return e;
-    }
-    auto r = wait_flag(tx_done, t);
-    static_cast<void>(write_reg(op_mode, standby)); // also after a timeout
-    return r.transform([](std::uint8_t) {});
+  /// Sends one packet (1 to 255 bytes).
+  /// @return a sender that completes on TxDone, or fails with Error::denied for an
+  /// empty or too long packet. tx must live until then.
+  static auto send(std::span<std::byte const> tx) -> async::sender auto {
+    return check(not tx.empty() and tx.size() <= 255, Error::denied) | async::let_value([tx] {
+             return write_reg(op_mode, standby) | async::seq(write_reg(fifo_addr_ptr, 0)) |
+                    async::seq(write_reg(payload_length, static_cast<std::uint8_t>(tx.size()))) |
+                    async::seq(detail::spi_frame<Spi, Cs>(detail::to_bytes(write_bit | fifo), tx)) |
+                    async::seq(in_mode(transmit, tx_done)) | async::then([](std::uint8_t) {});
+           });
   }
 
   /// Listens until a packet arrives; up to rx.size() bytes of it are kept.
-  /// @return its length; Error::crc for a corrupt one; Error::timeout.
-  static auto receive(std::span<std::byte> rx, milliseconds t) -> result<std::size_t> {
-    if (auto e = write_reg(op_mode, receive_cont); not e) {
-      return std::unexpected(e.error());
-    }
-    auto const flags = wait_flag(rx_done, t);
-    static_cast<void>(write_reg(op_mode, standby));
-    if (not flags) {
-      return std::unexpected(flags.error());
-    }
-    if ((*flags & crc_error) != 0) {
-      return std::unexpected(Error::crc);
-    }
-    auto const n   = read_reg(rx_nb_bytes);
-    auto const at  = read_reg(fifo_rx_current);
-    auto const raw = read_reg(pkt_rssi);
-    if (not n or not at or not raw) {
-      return std::unexpected(Error::bus);
-    }
-    last_rssi = static_cast<std::int16_t>(-157 + *raw); // the high-frequency port (over 862 MHz: 779 too)
-    if (auto e = write_reg(fifo_addr_ptr, *at); not e) {
-      return std::unexpected(e.error());
-    }
-    std::array<std::uint8_t, 256> b{fifo};
-    auto const keep = std::min<std::size_t>(*n, rx.size());
-    if (auto e = frame(std::span{b}.first(keep + 1), std::span{b}.first(keep + 1)); not e) {
-      return std::unexpected(e.error());
-    }
-    std::transform(b.begin() + 1, b.begin() + 1 + static_cast<std::ptrdiff_t>(keep), rx.begin(),
-                   [](std::uint8_t x) { return std::byte{x}; });
-    return std::size_t{*n};
+  /// @return a sender that completes with its length, or fails with Error::crc for
+  /// a corrupt one. rx must live until then.
+  static auto receive(std::span<std::byte> rx) -> async::sender auto {
+    return in_mode(receive_cont, rx_done) |
+           async::let_value([](std::uint8_t flags) { return check((flags & crc_error) == 0, Error::crc); }) |
+           async::seq(read_reg(pkt_rssi)) |
+           async::then([](std::uint8_t raw) {
+             last_rssi = static_cast<std::int16_t>(-157 + raw); // the high-frequency port (over 862 MHz: 779 too)
+           }) |
+           async::seq(read_reg(fifo_rx_current)) |
+           async::let_value([](std::uint8_t at) { return write_reg(fifo_addr_ptr, at); }) |
+           async::seq(read_reg(rx_nb_bytes)) | async::let_value([rx](std::uint8_t n) {
+             auto const kept = rx.first(std::min<std::size_t>(n, rx.size()));
+             return detail::spi_frame<Spi, Cs>(detail::to_bytes(fifo), {}, kept) |
+                    async::then([n] { return std::size_t{n}; });
+           });
   }
 
   /// The last packet's RSSI in dBm.
@@ -155,40 +123,32 @@ struct sx1276 {
 
 private:
   static inline std::int16_t last_rssi = 0;
-  static constexpr milliseconds op_timeout = 10 * mp_units::si::milli<mp_units::si::second>;
+  static constexpr std::uint8_t write_bit = 0x80;
 
-  static auto frame(std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> result<> {
-    Cs.write(false);
-    auto r = Spi{}.transfer(tx, rx, op_timeout);
-    Cs.write(true);
-    return r;
+  static auto write_reg(std::uint8_t a, std::uint8_t v) -> async::sender auto {
+    return detail::spi_frame<Spi, Cs>(detail::to_bytes(write_bit | a, v));
   }
-  static auto write_reg(std::uint8_t a, std::uint8_t v) -> result<> {
-    return frame(std::array<std::uint8_t, 2>{static_cast<std::uint8_t>(a | 0x80), v}, {});
+  static auto read_reg(std::uint8_t a) -> async::sender auto {
+    return detail::spi_read<Spi, Cs, 1>(detail::to_bytes(a)) |
+           async::then([](auto const &rx) { return detail::u8(rx[0]); });
   }
-  static auto read_reg(std::uint8_t a) -> result<std::uint8_t> {
-    std::array<std::uint8_t, 2> b{a, 0};
-    if (auto e = frame(b, b); not e) {
-      return std::unexpected(e.error());
-    }
-    return b[1];
+
+  /// In the mode until flag is up, then standby, also after a timeout.
+  /// Completes with RegIrqFlags.
+  static auto in_mode(std::uint8_t mode, std::uint8_t flag) -> async::sender auto {
+    return with_cleanup(write_reg(irq_flags, 0xFF) | async::seq(write_reg(op_mode, mode)) |
+                          async::seq(wait_flag(flag)),
+                        write_reg(op_mode, standby) | async::seq(write_reg(irq_flags, 0xFF)));
   }
-  /// Polls RegIrqFlags for a flag; clears them all and returns them.
-  static auto wait_flag(std::uint8_t flag, milliseconds t) -> result<std::uint8_t> {
-    auto const expired = Clock{}.deadline(t);
-    while (true) {
-      auto const f = read_reg(irq_flags);
-      if (not f) {
-        return std::unexpected(f.error());
-      }
-      if ((*f & flag) != 0) {
-        static_cast<void>(write_reg(irq_flags, 0xFF));
-        return *f;
-      }
-      if (expired()) {
-        return std::unexpected(Error::timeout);
-      }
-    }
+  static auto wait_flag(std::uint8_t flag) -> async::sender auto {
+    return async::just(std::uint8_t{}) | async::let_value([flag](std::uint8_t &flags) {
+             return poll_until(read_reg(irq_flags),
+                               [flag, &flags](std::uint8_t f) {
+                                 flags = f;
+                                 return (f & flag) != 0;
+                               }) |
+                    async::then([&flags] { return flags; });
+           });
   }
 };
 

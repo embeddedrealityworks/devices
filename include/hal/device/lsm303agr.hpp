@@ -6,20 +6,23 @@
 /// control registers are groov groups; the samples are one six-byte burst.
 ///
 /// @code
-/// using imu = hal::device::lsm303agr<hal::i2c<mcu::i2c1>>;
+/// using imu = hal::device::lsm303agr<bus>; // bus: a hal::i2c
 /// imu::init();                    // checks WHO_AM_I, 100 Hz, continuous
-/// auto a = imu::accel();          // mg, +-2 g
-/// auto m = imu::mag();            // counts of 1.5 mgauss
-/// imu::acceleration(t), imu::magnetic_field(t): hal::accelerometer, hal::magnetometer
+/// imu::accel();                   // completes with mg, +-2 g
+/// imu::mag();                     // completes with counts of 1.5 mgauss
+/// imu::acceleration(), imu::magnetic_field(): hal::accelerometer, hal::magnetometer
 /// @endcode
+#include <hal/device/detail/bus.hpp>
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
 #include <hal/sensor.hpp>
 
+#include <async/concepts.hpp>
+#include <async/sequence.hpp>
+#include <async/then.hpp>
 #include <groov/groov.hpp>
 
-#include <array>
 #include <cstdint>
 
 namespace erworks::hal::device {
@@ -62,7 +65,7 @@ namespace lsm303agr_detail {
 
 /// An LSM303AGR: a hal::accelerometer and hal::magnetometer.
 /// @tparam I2c the bus.
-template <i2c_bus I2c>
+template <i2c_driver I2c>
 struct lsm303agr {
   static constexpr std::uint8_t accel_address = 0x19;
   static constexpr std::uint8_t mag_address   = 0x1E;
@@ -74,95 +77,61 @@ struct lsm303agr {
 
   /// Both parts answer with their WHO_AM_I (else Error::bus: another chip);
   /// then 100 Hz accelerometer, 10 Hz magnetometer, both continuous.
-  static auto init() -> result<> {
+  static auto init() -> async::sender auto {
     using namespace groov::literals;
-    if (auto r = who_am_i(accel_address, 0x0F, 0x33); not r) {
-      return r;
-    }
-    if (auto r = who_am_i(mag_address, 0x4F, 0x40); not r) {
-      return r;
-    }
-    if (auto r = detail::sync(groov::write(
-          accel_regs("ctrl1.odr"_f = 5, "ctrl1.lpen"_f = false,
-                     "ctrl1.axes"_f = 7)));
-        not r) {
-      return r;
-    }
-    if (auto r = detail::sync(groov::write(
-          accel_regs("ctrl4.bdu"_f = true, "ctrl4.ble"_f = false,
-                     "ctrl4.fs"_f = 0, "ctrl4.hr"_f = true, "ctrl4.st"_f = 0,
-                     "ctrl4.spi3w"_f = false)));
-        not r) {
-      return r;
-    }
-    if (auto r = detail::sync(groov::write(mag_regs(
-          "cfg_a.comp_temp"_f = true, "cfg_a.reboot"_f = false,
-          "cfg_a.soft_rst"_f = false, "cfg_a.lp"_f = false,
-          "cfg_a.odr"_f = 0, "cfg_a.md"_f = 0)));
-        not r) {
-      return r;
-    }
-    return detail::sync(groov::write(mag_regs(
-      "cfg_c.int_on_pin"_f = false, "cfg_c.i2c_dis"_f = false,
-      "cfg_c.bdu"_f = true, "cfg_c.ble"_f = false, "cfg_c.self_test"_f = false,
-      "cfg_c.drdy_on_pin"_f = false)));
+    return detail::i2c_expect<I2c>(accel_address, 0x0F, 0x33) |
+           async::seq(detail::i2c_expect<I2c>(mag_address, 0x4F, 0x40)) |
+           async::seq(groov::write(
+             accel_regs("ctrl1.odr"_f = 5, "ctrl1.lpen"_f = false, "ctrl1.axes"_f = 7))) |
+           async::seq(groov::write(accel_regs("ctrl4.bdu"_f = true, "ctrl4.ble"_f = false,
+                                              "ctrl4.fs"_f = 0, "ctrl4.hr"_f = true,
+                                              "ctrl4.st"_f = 0, "ctrl4.spi3w"_f = false))) |
+           async::seq(groov::write(mag_regs("cfg_a.comp_temp"_f = true, "cfg_a.reboot"_f = false,
+                                            "cfg_a.soft_rst"_f = false, "cfg_a.lp"_f = false,
+                                            "cfg_a.odr"_f = 0, "cfg_a.md"_f = 0))) |
+           async::seq(groov::write(mag_regs("cfg_c.int_on_pin"_f = false, "cfg_c.i2c_dis"_f = false,
+                                            "cfg_c.bdu"_f = true, "cfg_c.ble"_f = false,
+                                            "cfg_c.self_test"_f = false,
+                                            "cfg_c.drdy_on_pin"_f = false)));
   }
 
-  /// Acceleration in mg (high resolution: 12 bits left-justified, 1 mg a
-  /// count at +-2 g).
-  static auto accel() -> result<xyz> {
+  /// Completes with the acceleration in mg (high resolution: 12 bits
+  /// left-justified, 1 mg a count at +-2 g).
+  static auto accel() -> async::sender auto {
     // OUT_X_L_A, bit 7 for address auto-increment.
-    auto r = burst(accel_address, 0x28 | 0x80);
-    if (r) {
-      r->x = static_cast<std::int16_t>(r->x >> 4);
-      r->y = static_cast<std::int16_t>(r->y >> 4);
-      r->z = static_cast<std::int16_t>(r->z >> 4);
-    }
-    return r;
+    return burst(accel_address, 0x28 | 0x80) | async::then([](xyz const &r) {
+             auto const mg = [](std::int16_t v) { return static_cast<std::int16_t>(v >> 4); };
+             return xyz{mg(r.x), mg(r.y), mg(r.z)};
+           });
   }
 
-  /// The magnetic field in counts of 1.5 mgauss.
-  static auto mag() -> result<xyz> {
+  /// Completes with the magnetic field in counts of 1.5 mgauss.
+  static auto mag() -> async::sender auto {
     return burst(mag_address, 0x68); // OUTX_L_REG_M; increments by itself
   }
 
   /// Acceleration in mm/s²: a hal::accelerometer.
-  static auto acceleration(milliseconds) -> result<vec3<mm_per_s2>> {
-    return accel().transform([](xyz const &a) {
-      auto mm = [](std::int32_t mg) {
-        return mg * 980'665 / 100'000 * (mp_units::si::milli<mp_units::si::metre> /
-                                         (mp_units::si::second * mp_units::si::second));
-      };
-      return vec3<mm_per_s2>{mm(a.x), mm(a.y), mm(a.z)};
-    });
+  static auto acceleration() -> async::sender auto {
+    return accel() | async::then([](xyz const &a) {
+             auto mm = [](std::int32_t mg) {
+               return mg * 980'665 / 100'000 *
+                      (mp_units::si::milli<mp_units::si::metre> / (mp_units::si::second * mp_units::si::second));
+             };
+             return vec3<mm_per_s2>{mm(a.x), mm(a.y), mm(a.z)};
+           });
   }
 
   /// The magnetic field in nT (150 a count): a hal::magnetometer.
-  static auto magnetic_field(milliseconds) -> result<vec3<nanotesla>> {
-    return mag().transform([](xyz const &m) {
-      auto nt = [](std::int32_t c) { return c * 150 * mp_units::si::nano<mp_units::si::tesla>; };
-      return vec3<nanotesla>{nt(m.x), nt(m.y), nt(m.z)};
-    });
+  static auto magnetic_field() -> async::sender auto {
+    return mag() | async::then([](xyz const &m) {
+             auto nt = [](std::int32_t c) { return c * 150 * mp_units::si::nano<mp_units::si::tesla>; };
+             return vec3<nanotesla>{nt(m.x), nt(m.y), nt(m.z)};
+           });
   }
 
 private:
-  static auto who_am_i(std::uint8_t address, std::uint8_t reg,
-                       std::uint8_t expected) -> result<> {
-    auto const id = I2c{}.read_reg(address, reg, detail::reg_timeout);
-    if (not id) {
-      return std::unexpected(id.error());
-    }
-    return *id == expected ? result<>{} : std::unexpected(Error::bus);
-  }
-
-  static auto burst(std::uint8_t address, std::uint8_t first) -> result<xyz> {
-    std::array<std::uint8_t, 1> const tx{first};
-    std::array<std::uint8_t, 6>       rx{};
-    if (auto r = I2c{}.write_read(address, tx, rx, detail::reg_timeout);
-        not r) {
-      return std::unexpected(r.error());
-    }
-    return detail::to_xyz(rx);
+  static auto burst(std::uint8_t address, std::uint8_t first) -> async::sender auto {
+    return detail::i2c_read<I2c, 6>(address, first) | async::then([](auto const &b) { return detail::to_xyz(b); });
   }
 };
 

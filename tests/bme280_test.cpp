@@ -1,6 +1,8 @@
 // The BME280 on a register-file I2C: id check, trimming parse, the mode
 // writes, and the compensation against Bosch's worked example and its
 // floating-point humidity formula.
+#include "mocks.hpp"
+
 #include <hal/device/bme280.hpp>
 
 #include <boost/ut.hpp>
@@ -18,22 +20,20 @@ namespace {
 std::map<std::uint8_t, std::uint8_t> regs;
 std::vector<std::array<std::uint8_t, 2>> writes;
 
-struct mock_i2c : hal::i2c_base {
-  static auto transfer(std::uint8_t addr, std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx,
-                       hal::milliseconds) -> hal::result<> {
-    if (addr != 0x76) {
-      return std::unexpected(hal::Error::nack);
-    }
-    if (tx.size() == 2) {
-      writes.push_back({tx[0], tx[1]});
-    }
-    auto r = tx[0];
-    for (auto &b : rx) {
-      b = regs[r++];
-    }
-    return {};
+using mock_i2c = mock::i2c_to<[](std::uint8_t addr, std::span<std::uint8_t const> tx,
+                                 std::span<std::uint8_t> rx) -> hal::result<> {
+  if (addr != 0x76) {
+    return std::unexpected(hal::Error::nack);
   }
-};
+  if (tx.size() == 2) {
+    writes.push_back({tx[0], tx[1]});
+  }
+  auto r = tx[0];
+  for (auto &b : rx) {
+    b = regs[r++];
+  }
+  return {};
+}>;
 using air = hal::device::bme280<mock_i2c>;
 static_assert(hal::temperature_sensor<air> and hal::pressure_sensor<air> and hal::humidity_sensor<air>);
 
@@ -84,7 +84,7 @@ auto main() -> int {
 
   "init: id, trimming, ctrl_hum before ctrl_meas"_test = [] {
     load(example);
-    expect(air::init(1 * ms).has_value());
+    expect(mock::wait(air::init()).has_value());
     auto const &c = air::cal;
     expect(c.t1 == 27504 and c.t3 == -1000 and c.p9 == 6000 and c.h1 == 75 and c.h2 == 362);
     expect(c.h4 == 313_i and c.h5 == -50_i and c.h6 == 30_i); // the shared nibbles
@@ -94,31 +94,31 @@ auto main() -> int {
   "init: another chip id"_test = [] {
     load(example);
     regs[0xD0] = 0x58; // a BMP280
-    expect(air::init(1 * ms).error() == hal::Error::bus);
+    expect(mock::wait(air::init()).error() == hal::Error::bus);
     expect(writes.empty());
   };
 
   "temperature and pressure: Bosch's example"_test = [] {
     load(example);
-    expect(air::init(1 * ms).has_value());
+    expect(mock::wait(air::init()).has_value());
     sample(415148, 519888, 0);
-    expect(air::temperature(1 * ms)->numerical_value_in(mp_units::si::milli<mp_units::si::degree_Celsius>) ==
+    expect(mock::wait(air::temperature())->numerical_value_in(mp_units::si::milli<mp_units::si::degree_Celsius>) ==
            25080_i);
-    expect(air::pressure(1 * ms)->numerical_value_in(Pa) == 100653_u);
+    expect(mock::wait(air::pressure())->numerical_value_in(Pa) == 100653_u);
   };
 
   "humidity: within 0.1 % of the float formula"_test = [] {
     load(example);
-    expect(air::init(1 * ms).has_value());
+    expect(mock::wait(air::init()).has_value());
     for (std::int32_t adc_h : {0, 20000, 27000, 30000, 36000, 60000}) {
       sample(415148, 519888, adc_h);
       double const ref = humidity_ref(example, air::cal.t_fine(519888), adc_h);
-      double const got = *air::humidity(1 * ms);
+      double const got = *mock::wait(air::humidity());
       expect(std::abs(got - ref) <= 1.0) << adc_h << got << ref;
     }
   };
 
   "a bus error"_test = [] {
-    expect(not hal::device::bme280<mock_i2c, 0x77>::temperature(1 * ms));
+    expect(not mock::wait(hal::device::bme280<mock_i2c, 0x77>::temperature()));
   };
 }

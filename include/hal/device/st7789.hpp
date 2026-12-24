@@ -5,10 +5,10 @@
 /// mode 3), RGB565, portrait: the 240x320 and 240x240 IPS modules.
 ///
 /// @code
-/// using lcd = hal::device::st7789<hal::spi<mcu::spi3>, cs, dc, rst, hal::clock, 240, 240>;
-/// lcd::init();                                       // about 300 ms
-/// lcd::fill({0, 0, 240, 240}, hal::rgb565::from(0, 0, 64), 10 * ms);
-/// lcd::text(10, 10, "hello", white, black, 3);
+/// using lcd = hal::device::st7789<bus, cs, dc, rst, 240, 240>; // bus: a hal::spi
+/// lcd::init() |                                      // about 400 ms
+///   async::seq(lcd::fill({0, 0, 240, 240}, hal::rgb565::from(0, 0, 64))) |
+///   async::seq(lcd::text(10, 10, "hello", white, black, 3));
 /// @endcode
 ///
 /// The controller's RAM is 240x320; a 240x240 glass shows its first 240 rows
@@ -18,9 +18,12 @@
 /// hal::pixel_display of hal::rgb565.
 #include <hal/device/detail/mipi_dcs.hpp>
 #include <hal/display.hpp>
-#include <hal/error.hpp>
 #include <hal/spi.hpp>
 #include <hal/time.hpp>
+#include <hal/units.hpp>
+
+#include <async/concepts.hpp>
+#include <async/sequence.hpp>
 
 #include <cstdint>
 
@@ -33,12 +36,11 @@ namespace erworks::hal::device {
 /// @tparam Cs the chip select pin.
 /// @tparam Dc the data/command pin.
 /// @tparam Rst the reset pin.
-/// @tparam Clock times the waits in init().
 /// @tparam W the glass's width.
 /// @tparam H its height.
 /// @tparam XOff the glass's first column in the controller's RAM.
 /// @tparam YOff its first row.
-template <spi_bus Spi, auto Cs, auto Dc, auto Rst, monotonic_clock Clock, std::uint16_t W = 240,
+template <spi_driver Spi, auto Cs, auto Dc, auto Rst, std::uint16_t W = 240,
           std::uint16_t H = 320, std::uint16_t XOff = 0, std::uint16_t YOff = 0>
 struct st7789 : detail::mipi_dcs<Spi, Cs, Dc, rgb565, W, H, XOff, YOff> {
   using dcs = detail::mipi_dcs<Spi, Cs, Dc, rgb565, W, H, XOff, YOff>;
@@ -46,37 +48,14 @@ struct st7789 : detail::mipi_dcs<Spi, Cs, Dc, rgb565, W, H, XOff, YOff> {
 
   /// Hardware reset, software reset, sleep out, 16-bit pixels, portrait RGB,
   /// inversion on (the IPS modules' glass is inverted), display on.
-  static auto init() -> result<> {
-    using namespace mp_units::si::unit_symbols;
-    Cs.write(true);
-    Rst.write(true);
-    Clock{}.delay(1 * ms);
-    Rst.write(false);
-    Clock{}.delay(1 * ms); // 10 us minimum
-    Rst.write(true);
-    Clock{}.delay(120 * ms);
-    if (auto r = dcs::command(dcs::swreset); not r) {
-      return r;
-    }
-    Clock{}.delay(150 * ms);
-    if (auto r = dcs::command(dcs::sleep_out); not r) {
-      return r;
-    }
-    Clock{}.delay(120 * ms);
-    if (auto r = dcs::command(dcs::colmod, {0x55}); not r) { // 16 bits a pixel
-      return r;
-    }
-    if (auto r = dcs::command(dcs::madctl, {0x00}); not r) { // top to bottom, RGB
-      return r;
-    }
-    if (auto r = dcs::command(dcs::invon); not r) {
-      return r;
-    }
-    return dcs::command(dcs::display_on);
+  static auto init() -> async::sender auto {
+    using namespace units;
+    return dcs::template hardware_reset<Rst>() | async::seq(dcs::command(dcs::swreset)) |
+           async::seq(delay(150 * ms)) | async::seq(dcs::command(dcs::sleep_out)) |
+           async::seq(delay(120 * ms)) | async::seq(dcs::command(dcs::colmod, 0x55)) | // 16 bits a pixel
+           async::seq(dcs::command(dcs::madctl, 0x00)) |                               // top to bottom, RGB
+           async::seq(dcs::command(dcs::invon)) | async::seq(dcs::command(dcs::display_on));
   }
-
-  /// hal::pixel_display: init(); its waits are delays, not bus timeouts.
-  static auto init(milliseconds) -> result<> { return init(); }
 };
 
 /// @}

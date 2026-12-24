@@ -25,18 +25,18 @@ auto main() -> int {
   "one LED: G, R, B, two data bits a byte, then the latch"_test = [] {
     mock::reset();
     std::array<hal::rgb888, 1> const led{{{.r = 0x80, .g = 0xFF, .b = 0x01}}};
-    expect(strip{}.write(led, 10 * ms).has_value());
+    expect(mock::wait(strip{}.write(led)).has_value());
     // G 0xFF: 1110 x 8 = EE EE EE EE; R 0x80: E8 88 88 88; B 0x01: 88 88 88 8E.
     expect(wire == "EEEEEEEE" "E8888888" "8888888E" + zeros) << wire;
   };
 
   "no LEDs is a latch only; more than N is refused"_test = [] {
     mock::reset();
-    expect(strip{}.write({}, 10 * ms).has_value());
+    expect(mock::wait(strip{}.write({})).has_value());
     expect(wire == zeros);
     mock::reset();
     std::array<hal::rgb888, 3> const three{};
-    auto const r = strip{}.write(three, 10 * ms);
+    auto const r = mock::wait(strip{}.write(three));
     expect(not r and r.error() == hal::Error::bus);
     expect(wire.empty());
   };

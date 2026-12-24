@@ -7,23 +7,33 @@
 /// waits until the frame is on the bus.
 ///
 /// @code
-/// using can = hal::device::mcp2515<hal::spi<mcu::spi1>, cs, hal::clock,
-///                                   8'000'000, {.bitrate = 500'000 * Hz}>;
-/// can{}.init();
-/// can{}.send({.id = 0x123, .dlc = 2, .data = {1, 2}}, 10 * ms);
-/// auto f = can{}.receive(100 * ms);   // a can_frame, or Error::timeout
+/// using can = hal::device::mcp2515<bus, cs, 8'000'000, {.bitrate = 500'000 * Hz}>; // bus: a hal::spi
+/// can{}.init() | async::seq(can{}.send({.id = 0x123, .dlc = 2, .data = {1, 2}}));
+/// can{}.receive() | hal::timeout_after(100 * ms);   // completes with a can_frame
 /// @endcode
 ///
 /// shortcut: polled (no INT pin), one TX buffer, no filters; add them when a
 /// node must keep up with a busy bus.
 #include <hal/can.hpp>
+#include <hal/device/detail/bus.hpp>
 #include <hal/error.hpp>
+#include <hal/sender.hpp>
 #include <hal/spi.hpp>
 #include <hal/time.hpp>
+#include <hal/units.hpp>
+
+#include <async/concepts.hpp>
+#include <async/just.hpp>
+#include <async/let_value.hpp>
+#include <async/sequence.hpp>
+#include <async/then.hpp>
+#include <async/variant_sender.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace erworks::hal::device {
 /// @addtogroup mcp2515
@@ -56,10 +66,9 @@ struct mcp2515_timing {
 /// An MCP2515: a hal::can_bus.
 /// @tparam Spi the bus.
 /// @tparam Cs its chip select pin.
-/// @tparam Clock times the waits.
 /// @tparam Osc the crystal, Hz.
 /// @tparam C bit rate and mode (no silent_loopback on this chip).
-template <spi_bus Spi, auto Cs, monotonic_clock Clock, std::uint32_t Osc, can_config C = can_config{}>
+template <spi_driver Spi, auto Cs, std::uint32_t Osc, can_config C = can_config{}>
 struct mcp2515 {
   static constexpr auto timing = mcp2515_timing::of(Osc, hz<C.bitrate>);
   static_assert(timing.tq != 0, "mcp2515: the crystal does not divide to this bit rate");
@@ -71,81 +80,52 @@ struct mcp2515 {
                                 load_tx0 = 0x40, rts0 = 0x81, read_rx0 = 0x90, read_rx1 = 0x94;
   static constexpr std::uint8_t canstat = 0x0E, canctrl = 0x0F, cnf3 = 0x28, rxb0ctrl = 0x60, rxb1ctrl = 0x70,
                                 txb0ctrl = 0x30;
-  static constexpr milliseconds op_timeout = 10 * mp_units::si::milli<mp_units::si::second>;
+  static constexpr std::uint8_t  configuration = 4;    ///< OPMOD after a reset.
+  static constexpr std::uint8_t  txreq         = 0x08; ///< TXB0CTRL: a frame is waiting.
 
   /// Reset, bit timing, receive everything, the mode.
-  /// @return nothing; Error::timeout when the mode never changes (no chip).
-  static auto init() -> result<> {
-    if (auto r = cmd(std::array<std::uint8_t, 1>{reset}); not r) {
-      return r;
-    }
-    if (auto r = mode(4); not r) { // configuration mode after reset
-      return r;
-    }
-    auto const c = timing.cnf();
-    // CNF3, CNF2, CNF1 are consecutive from 0x28.
-    if (auto r = cmd(std::array<std::uint8_t, 5>{write, cnf3, c[2], c[1], c[0]}); not r) {
-      return r;
-    }
-    if (auto r = cmd(std::array<std::uint8_t, 3>{write, rxb0ctrl, 0x64}); not r) { // any frame, BUKT
-      return r;
-    }
-    if (auto r = cmd(std::array<std::uint8_t, 3>{write, rxb1ctrl, 0x60}); not r) {
-      return r;
-    }
-    return mode(opmode);
+  /// @return a sender; fails with Error::timeout when the mode never changes (no
+  /// chip).
+  static auto init() -> async::sender auto {
+    constexpr auto c = timing.cnf();
+    return command(reset) | async::seq(wait_mode(configuration)) |
+           async::seq(command(write, cnf3, c[2], c[1], c[0])) | // CNF3, CNF2, CNF1
+           async::seq(command(write, rxb0ctrl, 0x64)) |         // any frame, BUKT
+           async::seq(command(write, rxb1ctrl, 0x60)) |
+           async::seq(command(modify, canctrl, 0xE0, opmode << 5U)) | async::seq(wait_mode(opmode));
   }
 
-  /// Sends f from TXB0 and waits until it is on the bus.
-  /// @return nothing; Error::denied for a DLC over 8; Error::timeout (no ACK:
-  /// the controller keeps retrying until then).
-  static auto send(can_frame const &f, milliseconds t) -> result<> {
-    if (f.dlc > 8) {
-      return std::unexpected(Error::denied);
-    }
-    auto const expired = Clock{}.deadline(t);
-    if (auto r = wait_tx_free(expired); not r) {
-      return r;
-    }
-    std::array<std::uint8_t, 14> b{load_tx0};
-    auto const id = encode(f);
-    std::copy(id.begin(), id.end(), b.begin() + 1);
-    b[5] = static_cast<std::uint8_t>(f.dlc | (f.remote ? 0x40 : 0));
-    std::copy(f.data.begin(), f.data.begin() + f.dlc, b.begin() + 6);
-    if (auto r = cmd(std::span{b}.first(6U + (f.remote ? 0U : f.dlc))); not r) {
-      return r;
-    }
-    if (auto r = cmd(std::array<std::uint8_t, 1>{rts0}); not r) {
-      return r;
-    }
-    auto r = wait_tx_free(expired);
-    if (not r) { // abort it, so the next send starts clean
-      static_cast<void>(cmd(std::array<std::uint8_t, 4>{modify, txb0ctrl, 0x08, 0x00}));
-    }
-    return r;
+  /// Sends f from TXB0.
+  /// @return a sender that completes when the frame is on the bus, or fails with
+  /// Error::denied for a DLC over 8. The controller keeps retrying a frame that
+  /// nobody acknowledges; if the sender is stopped, the frame is aborted.
+  static auto send(can_frame const &f) -> async::sender auto {
+    return check(f.dlc <= 8, Error::denied) | async::let_value([f] {
+             return wait_sent() |
+                    async::seq(with_cleanup(load(f) | async::seq(command(rts0)) | async::seq(wait_sent()),
+                                            command(modify, txb0ctrl, txreq, 0)));
+           });
   }
 
-  /// The next frame from RXB0 or RXB1.
-  /// @return a frame; Error::timeout.
-  static auto receive(milliseconds t) -> result<can_frame> {
-    auto const expired = Clock{}.deadline(t);
-    while (true) {
-      auto const s = read_status();
-      if (not s) {
-        return std::unexpected(s.error());
-      }
-      if ((*s & 3U) != 0) {
-        // READ RX BUFFER clears the buffer's flag when CS goes up.
-        std::array<std::uint8_t, 14> b{(*s & 1U) != 0 ? read_rx0 : read_rx1};
-        if (auto r = cmd(b, b); not r) {
-          return std::unexpected(r.error());
-        }
-        return decode(std::span<std::uint8_t const, 13>{b.data() + 1, 13});
-      }
-      if (expired()) {
-        return std::unexpected(Error::timeout);
-      }
-    }
+  /// Completes with the next frame from RXB0 or RXB1.
+  static auto receive() -> async::sender auto {
+    return async::just(std::uint8_t{}) | async::let_value([](std::uint8_t &full) {
+             return poll_until(read_status(),
+                               [&full](std::uint8_t s) {
+                                 full = s & 3U;
+                                 return full != 0;
+                               }) |
+                    // READ RX BUFFER clears the buffer's flag when CS goes up.
+                    async::let_value([&full] {
+                      std::array<std::byte, 14> tx{std::byte{(full & 1U) != 0 ? read_rx0 : read_rx1}};
+                      return detail::spi_exchange<Spi, Cs>(tx);
+                    }) |
+                    async::then([](auto const &rx) {
+                      std::array<std::uint8_t, 13> b{};
+                      std::ranges::transform(std::span{rx}.subspan(1), b.begin(), detail::u8);
+                      return decode(b);
+                    });
+           });
   }
 
   /// SIDH, SIDL, EID8, EID0 for f's id.
@@ -175,60 +155,41 @@ struct mcp2515 {
   }
 
 private:
-  static auto cmd(std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx = {}) -> result<> {
-    Cs.write(false);
-    auto r = Spi{}.transfer(tx, rx, op_timeout);
-    Cs.write(true);
-    return r;
+  /// An instruction and its bytes, in one frame.
+  static auto command(auto... bytes) -> async::sender auto {
+    return detail::spi_frame<Spi, Cs>(detail::to_bytes(bytes...));
   }
-  static auto reg(std::uint8_t a) -> result<std::uint8_t> {
-    std::array<std::uint8_t, 3> b{read, a, 0};
-    if (auto r = cmd(b, b); not r) {
-      return std::unexpected(r.error());
-    }
-    return b[2];
+
+  static auto load(can_frame const &f) -> async::sender auto {
+    auto const                id = encode(f);
+    std::array<std::byte, 14> b{};
+    std::ranges::copy(detail::to_bytes(load_tx0, id[0], id[1], id[2], id[3], f.dlc | (f.remote ? 0x40U : 0U)),
+                      b.begin());
+    std::ranges::copy(std::as_bytes(std::span{f.data}), b.begin() + 6);
+    std::size_t const size = 6U + (f.remote ? 0U : f.dlc);
+    return async::just(b) | async::let_value([size](auto const &tx) {
+             return with_chip_select(Cs, detail::bus<Spi>.write(std::span{tx}.first(size)));
+           });
   }
-  static auto read_status() -> result<std::uint8_t> {
-    std::array<std::uint8_t, 2> b{status, 0};
-    if (auto r = cmd(b, b); not r) {
-      return std::unexpected(r.error());
-    }
-    return b[1];
+
+  static auto read_register(std::uint8_t a) -> async::sender auto {
+    return detail::spi_exchange<Spi, Cs>(detail::to_bytes(read, a, 0)) |
+           async::then([](auto const &rx) { return detail::u8(rx[2]); });
   }
-  // REQOP, then CANSTAT.OPMOD until it follows.
-  static auto mode(std::uint8_t m) -> result<> {
-    if (m != 4) {
-      if (auto r = cmd(std::array<std::uint8_t, 4>{modify, canctrl, 0xE0, static_cast<std::uint8_t>(m << 5)}); not r) {
-        return r;
-      }
-    }
-    auto const expired = Clock{}.deadline(op_timeout);
-    while (true) {
-      auto const s = reg(canstat);
-      if (not s) {
-        return std::unexpected(s.error());
-      }
-      if ((*s >> 5) == m) {
-        return {};
-      }
-      if (expired()) {
-        return std::unexpected(Error::timeout);
-      }
-    }
+  static auto read_status() -> async::sender auto {
+    return detail::spi_exchange<Spi, Cs>(detail::to_bytes(status, 0)) |
+           async::then([](auto const &rx) { return detail::u8(rx[1]); });
   }
-  static auto wait_tx_free(auto const &expired) -> result<> {
-    while (true) {
-      auto const c = reg(txb0ctrl);
-      if (not c) {
-        return std::unexpected(c.error());
-      }
-      if ((*c & 0x08U) == 0) { // TXREQ
-        return {};
-      }
-      if (expired()) {
-        return std::unexpected(Error::timeout);
-      }
-    }
+
+  /// Until CANSTAT.OPMOD is m.
+  static auto wait_mode(std::uint8_t m) -> async::sender auto {
+    using namespace units;
+    return poll_until(read_register(canstat), [m](std::uint8_t s) { return s >> 5U == m; }) |
+           timeout_after(20 * ms);
+  }
+  /// Until TXB0 has nothing to send.
+  static auto wait_sent() -> async::sender auto {
+    return poll_until(read_register(txb0ctrl), [](std::uint8_t c) { return (c & txreq) == 0; });
   }
 };
 

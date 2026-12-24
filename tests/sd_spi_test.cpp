@@ -125,24 +125,19 @@ struct card {
 };
 inline card sd;
 
-struct cs {
-  void write(bool high) const { sd.selected = not high; }
-};
+using cs = mock::pin_to<[](bool high) { sd.selected = not high; }>;
 
-struct spi : hal::spi_base {
-  static auto transfer(std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx, hal::milliseconds)
-    -> hal::result<> {
-    for (std::size_t i = 0; i < std::max(tx.size(), rx.size()); ++i) {
-      auto const out = sd.byte(i < tx.size() ? tx[i] : 0xFF);
-      if (i < rx.size()) {
-        rx[i] = out;
-      }
+using spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> hal::result<> {
+  for (std::size_t i = 0; i < std::max(tx.size(), rx.size()); ++i) {
+    auto const out = sd.byte(i < tx.size() ? tx[i] : 0xFF);
+    if (i < rx.size()) {
+      rx[i] = out;
     }
-    return {};
   }
-};
+  return {};
+}>;
 
-using card_t = hal::device::sd_spi<spi, cs{}, mock::clock>;
+using card_t = hal::device::sd_spi<spi, cs{}>;
 static_assert(hal::block_device<card_t>);
 } // namespace
 
@@ -156,7 +151,7 @@ auto main() -> int {
 
   "SDHC: init, block addresses, write then read"_test = [] {
     sd = {};
-    expect(card_t::init(1000 * ms).has_value());
+    expect(mock::wait(card_t::init()).has_value());
     expect(card_t::block_addressed);
     expect(card_t::block_count() == (0x3B37U + 1U) * 1024U);
     expect(std::ranges::find(sd.cmds, std::uint8_t{16}) == sd.cmds.end()); // no CMD16 on HC
@@ -164,10 +159,10 @@ auto main() -> int {
     for (std::size_t i = 0; i < blk.size(); ++i) {
       blk[i] = static_cast<std::byte>(i * 3);
     }
-    expect(card_t::write(7, blk, 100 * ms).has_value());
+    expect(mock::wait(card_t::write(7, blk)).has_value());
     expect(sd.args24 == std::vector<std::uint32_t>{7, 8});
     std::vector<std::byte> back(1024);
-    expect(card_t::read(7, back, 100 * ms).has_value());
+    expect(mock::wait(card_t::read(7, back)).has_value());
     expect(std::ranges::equal(back, blk));
     expect(sd.args17 == std::vector<std::uint32_t>{7, 8});
   };
@@ -176,26 +171,26 @@ auto main() -> int {
     sd    = {};
     sd.v2 = false;
     sd.hc = false;
-    expect(card_t::init(1000 * ms).has_value());
+    expect(mock::wait(card_t::init()).has_value());
     expect(not card_t::block_addressed);
     expect(std::ranges::find(sd.cmds, std::uint8_t{58}) == sd.cmds.end());
     expect(std::ranges::find(sd.cmds, std::uint8_t{16}) != sd.cmds.end());
     expect(card_t::block_count() == 4096U * 512U);
     std::vector<std::byte> one(512);
-    expect(card_t::read(3, one, 100 * ms).has_value());
+    expect(mock::wait(card_t::read(3, one)).has_value());
     expect(sd.args17 == std::vector<std::uint32_t>{3 * 512});
   };
 
   "no card"_test = [] {
     sd         = {};
     sd.present = false;
-    expect(card_t::init(100 * ms).error() == hal::Error::absent);
+    expect(mock::wait(card_t::init()).error() == hal::Error::absent);
     expect(card_t::block_count() == 0U);
   };
 
-  "a card that never leaves idle times out as absent"_test = [] {
+  "a card that never leaves idle times out"_test = [] {
     sd             = {};
     sd.acmd41_busy = 1'000'000;
-    expect(card_t::init(50 * ms).error() == hal::Error::absent);
+    expect(mock::wait(card_t::init(), 50 * ms).error() == hal::Error::timeout);
   };
 }

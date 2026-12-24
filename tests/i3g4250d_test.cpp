@@ -1,5 +1,7 @@
 // The I3G4250D on a mock SPI bus and chip select: the read and
 // auto-increment bits, the CTRL_REG1 write and the sample burst.
+#include "mocks.hpp"
+
 #include <hal/device/i3g4250d.hpp>
 
 #include <boost/ut.hpp>
@@ -23,24 +25,18 @@ void put_hex(std::uint8_t b) {
   wire += digits[b & 0xFU];
 }
 
-struct mock_spi : hal::spi_base {
-  static auto transfer(std::span<std::uint8_t const> tx,
-                       std::span<std::uint8_t> rx, hal::milliseconds)
-    -> hal::result<> {
-    for (auto const b : tx) {
-      put_hex(b);
-      next = b & 0x3FU;
-    }
-    for (auto &b : rx) {
-      b = file[next++ % file.size()];
-    }
-    return {};
+using mock_spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> hal::result<> {
+  for (auto const b : tx) {
+    put_hex(b);
+    next = b & 0x3FU;
   }
-};
+  for (auto &b : rx) {
+    b = file[next++ % file.size()];
+  }
+  return {};
+}>;
 
-struct mock_cs {
-  void write(bool high) const { wire += high ? 'H' : 'L'; }
-};
+using mock_cs = mock::pin_to<[](bool high) { wire += high ? 'H' : 'L'; }>;
 
 using gyro = hal::device::i3g4250d<mock_spi, mock_cs{}>;
 } // namespace
@@ -52,14 +48,14 @@ auto main() -> int {
   "init: WHO_AM_I read, then CTRL_REG1 0x0F (100 Hz, on, XYZ)"_test = [] {
     wire.clear();
     file[0x0F] = 0xD3;
-    expect(gyro::init().has_value());
+    expect(mock::wait(gyro::init()).has_value());
     expect(wire == "H" "L8FH" "L200FH") << wire;
   };
 
   "init: a wrong WHO_AM_I is another chip (L3GD20: 0xD4)"_test = [] {
     wire.clear();
     file[0x0F] = 0xD4;
-    auto const r = gyro::init();
+    auto const r = mock::wait(gyro::init());
     expect(not r and r.error() == hal::Error::bus);
     expect(wire == "HL8FH") << wire;
   };
@@ -70,11 +66,11 @@ auto main() -> int {
     for (unsigned i = 0; i < 6; ++i) {
       file[0x28 + i] = out[i];
     }
-    auto const w = gyro::rate();
+    auto const w = mock::wait(gyro::rate());
     expect(wire == "LE8H") << wire;
     expect(w.has_value() and w->x == 16 and w->y == -16 and w->z == -32768);
     static_assert(hal::gyroscope<gyro>);
-    auto const g = gyro::angular_rate(1 * ms);
+    auto const g = mock::wait(gyro::angular_rate());
     auto v = [](auto q) { return q.numerical_value_in(q.unit); };
     expect(g.has_value() and v(g->x) == 140 and v(g->y) == -140 and v(g->z) == -286'720); // 8.75 m°/s a count
   };

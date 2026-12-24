@@ -70,19 +70,14 @@ struct chip_model {
 };
 chip_model chip;
 
-struct spi : hal::spi_base {
-  static auto transfer(std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx, hal::milliseconds)
-    -> hal::result<> {
-    chip.run(tx, rx);
-    return {};
-  }
-};
-struct ce_pin {
-  void write(bool v) const { chip.ce = v; }
-};
+using spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> hal::result<> {
+  chip.run(tx, rx);
+  return {};
+}>;
+using ce_pin = mock::pin_to<[](bool high) { chip.ce = high; }>;
 constexpr mock::pin<'L', 'H'> cs{};
 constexpr ce_pin              ce{};
-using radio = dev::nrf24l01<spi, cs, ce, mock::clock>;
+using radio = dev::nrf24l01<spi, cs, ce>;
 static_assert(hal::packet_radio<radio>);
 
 auto bytes(std::initializer_list<int> l) {
@@ -100,7 +95,7 @@ auto main() -> int {
 
   "init: channel 76, 250 kbit/s at -6 dBm, 32-byte payloads, powered up"_test = [] {
     chip = {};
-    expect(radio::init(at_2476, 10 * ms).has_value());
+    expect(mock::wait(radio::init(at_2476)).has_value());
     expect(chip.regs[5] == 76 and chip.regs[6] == (0x20 | 4) and chip.regs[0x11] == 32);
     expect(chip.regs[0] == (0x0C | 0x02) and chip.regs[1] == 0 and chip.regs[3] == 3);
   };
@@ -109,33 +104,33 @@ auto main() -> int {
     chip = {};
     for (auto c : {hal::radio_config{.frequency = 2'399'000'000U * Hz}, hal::radio_config{.frequency = 2'476'500'000U * Hz},
                    hal::radio_config{.bitrate = 500'000 * Hz}, hal::radio_config{.bitrate = 1'000'000 * Hz, .power_dbm = 3}}) {
-      expect(radio::init(c, 10 * ms).error() == hal::Error::denied);
+      expect(mock::wait(radio::init(c)).error() == hal::Error::denied);
     }
     chip.present = false;
-    expect(radio::init(at_2476, 10 * ms).error() == hal::Error::absent);
+    expect(mock::wait(radio::init(at_2476)).error() == hal::Error::absent);
   };
 
   "send: length byte and data padded to 32, out while CE is high"_test = [] {
     chip = {};
-    expect(radio::init(at_2476, 10 * ms).has_value());
+    expect(mock::wait(radio::init(at_2476)).has_value());
     auto const p = bytes({1, 2, 3});
-    expect(radio::send(p, 10 * ms).has_value());
+    expect(mock::wait(radio::send(p)).has_value());
     expect(chip.air.size() == 1U and chip.air[0][0] == 3 and chip.air[0][1] == 1 and chip.air[0][3] == 3);
     expect(not chip.ce and (chip.regs[7] & 0x20) == 0); // TX_DS cleared
-    expect(radio::send(std::vector<std::byte>(32), 10 * ms).error() == hal::Error::denied);
+    expect(mock::wait(radio::send(std::vector<std::byte>(32))).error() == hal::Error::denied);
   };
 
   "receive: the packet's length, its bytes, coarse RSSI; a timeout"_test = [] {
     chip = {};
-    expect(radio::init(at_2476, 10 * ms).has_value());
+    expect(mock::wait(radio::init(at_2476)).has_value());
     chip.rx_fifo.push_back(payload_t{4, 9, 8, 7, 6});
     chip.rpd = 1;
     std::array<std::byte, 2> buf{};
-    auto const n = radio::receive(buf, 10 * ms);
+    auto const n = mock::wait(radio::receive(buf));
     expect(n.has_value() and *n == 4U and buf[0] == std::byte{9} and buf[1] == std::byte{8}); // kept 2
     expect(radio::rssi() == -64_i);
-    expect(radio::receive(buf, 10 * ms).error() == hal::Error::timeout);
+    expect(mock::wait(radio::receive(buf), 10 * ms).error() == hal::Error::timeout);
     chip.rx_fifo.push_back(payload_t{200});
-    expect(radio::receive(buf, 10 * ms).error() == hal::Error::bus);
+    expect(mock::wait(radio::receive(buf)).error() == hal::Error::bus);
   };
 }

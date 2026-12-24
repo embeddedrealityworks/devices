@@ -8,10 +8,9 @@
 /// significant bit first; 24 zero bytes after the last LED (60 us low) latch.
 ///
 /// @code
-/// using strip = hal::device::ws2812<hal::spi<mcu::spi2, {.max_speed = 3'200'000 * Hz},
-///                                            hal::dma<mcu::dma1, 4, 0>>, 8>;
+/// using strip = hal::device::ws2812<bus, 8>; // bus: a hal::spi at 3.2 MHz
 /// std::array<hal::rgb888, 8> leds{};  leds[0] = {255, 0, 0};
-/// strip{}.write(leds, 10 * ms);
+/// strip{}.write(leds);   // leds must live until it completes
 /// @endcode
 ///
 /// The whole strip is encoded into one buffer and sent in one write: a pause
@@ -19,12 +18,17 @@
 /// latch. Use an SPI with a DMA write (no gaps between bytes).
 /// shortcut: 12 bytes of RAM a LED plus the latch; encode on the fly in a
 /// DMA interrupt when strips get long.
+#include <hal/device/detail/bus.hpp>
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/led.hpp>
+#include <hal/sender.hpp>
 #include <hal/spi.hpp>
-#include <hal/time.hpp>
 
+#include <async/concepts.hpp>
+#include <async/let_value.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -37,31 +41,32 @@ namespace erworks::hal::device {
 /// A strip of LEDs: a hal::led_strip.
 /// @tparam Spi the bus, 2.5 to 3.5 MHz.
 /// @tparam N the most LEDs.
-template <spi_bus Spi, std::size_t N>
+template <spi_driver Spi, std::size_t N>
 struct ws2812 {
   static constexpr std::size_t latch = 24; ///< zero bytes after the data
 
   /// The colours, first LED first; more than N is Error::bus.
-  static auto write(std::span<rgb888 const> leds, milliseconds t) -> result<> {
-    if (leds.size() > N) {
-      return std::unexpected(Error::bus);
-    }
+  static auto write(std::span<rgb888 const> leds) -> async::sender auto {
+    return check(leds.size() <= N, Error::bus) |
+           async::let_value([leds] { return detail::bus<Spi>.write(encode(leds)); });
+  }
+
+private:
+  static inline std::array<std::byte, 12 * N + latch> buffer{};
+
+  /// The strip's bytes, latch included, in buffer.
+  static auto encode(std::span<rgb888 const> leds) -> std::span<std::byte const> {
     std::size_t n = 0;
     for (auto const &c : leds) {
       for (std::uint8_t const b : {c.g, c.r, c.b}) {
         for (unsigned i = 0; i < 8; i += 2) { // two data bits an SPI byte
-          buffer[n++] = static_cast<std::uint8_t>(code(b >> (7 - i)) << 4U | code(b >> (6 - i)));
+          buffer[n++] = static_cast<std::byte>(code(b >> (7 - i)) << 4U | code(b >> (6 - i)));
         }
       }
     }
-    for (std::size_t i = 0; i < latch; ++i) {
-      buffer[n++] = 0;
-    }
-    return Spi{}.write(std::span{buffer}.first(n), t);
+    std::ranges::fill(std::span{buffer}.subspan(n, latch), std::byte{});
+    return std::span{buffer}.first(n + latch);
   }
-
-private:
-  static inline std::array<std::uint8_t, 12 * N + latch> buffer{};
 
   static constexpr auto code(unsigned bit) -> std::uint8_t { return (bit & 1U) != 0 ? 0b1110 : 0b1000; }
 };

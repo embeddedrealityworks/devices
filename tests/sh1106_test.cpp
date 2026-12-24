@@ -23,7 +23,7 @@ auto main() -> int {
 
   "init: display off first, on last, no charge pump or addressing mode"_test = [] {
     mock::reset();
-    expect(oled::init().has_value());
+    expect(mock::wait(oled::init()).has_value());
     expect(mock::to == 0x3C);
     expect(mock::sent.front() == bytes{0x00, 0xAE});
     expect(mock::sent.back() == bytes{0x00, 0xAF});
@@ -37,7 +37,7 @@ auto main() -> int {
     oled::frame f{};
     f.set(0, 0);   // page 0, first byte
     f.set(127, 63); // page 7, last byte
-    expect(oled::show(f).has_value());
+    expect(mock::wait(oled::show(f)).has_value());
     expect(mock::sent.size() == 8U * 4U);
     expect(mock::sent[0] == bytes{0x00, 0xB0});
     expect(mock::sent[1] == bytes{0x00, 0x02});
@@ -49,13 +49,13 @@ auto main() -> int {
 
   "pixel_display: fill and blit draw into the canvas, flush sends it"_test = [] {
     mock::reset();
-    expect(oled::fill({-2, 0, 4, 1}, {true}, 1 * ms).has_value()); // columns 0, 1
+    expect(mock::wait(oled::fill({-2, 0, 4, 1}, {true})).has_value()); // columns 0, 1
     std::array<hal::mono, 2> const px{{{false}, {true}}};
-    expect(oled::blit({0, 8, 2, 1}, px, 1 * ms).has_value()); // page 1: column 1
-    expect(oled::flush(1 * ms).has_value());
+    expect(mock::wait(oled::blit({0, 8, 2, 1}, px)).has_value()); // page 1: column 1
+    expect(mock::wait(oled::flush()).has_value());
     expect(mock::sent[3][1] == 0x01 and mock::sent[3][2] == 0x01 and mock::sent[3][3] == 0x00);
     expect(mock::sent[7][1] == 0x00 and mock::sent[7][2] == 0x01);
     std::array<hal::mono, 3> const wrong{};
-    expect(not oled::blit({0, 0, 2, 1}, wrong, 1 * ms).has_value());
+    expect(not mock::wait(oled::blit({0, 0, 2, 1}, wrong)).has_value());
   };
 }

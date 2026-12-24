@@ -1,7 +1,7 @@
 == Drivers for chips on a bus
 
 Chips on I2C and SPI, written against the `hal` bus interfaces
-(`hal::i2c_bus`, `hal::spi_bus`), header-only, namespace
+(`hal::i2c_driver`, `hal::spi_driver`), header-only, namespace
 `erworks::hal::device`. A driver is a type: the bus, the pins and the chip's
 address are its template parameters.
 
@@ -17,11 +17,18 @@ devices_dep = subproject('devices').get_variable('devices_dep')
 #include <hal/device/ssd1306.hpp>
 
 using oled = hal::device::ssd1306<hal::i2c<mcu::i2c1>>;  // address 0x3C
-oled::init();
-oled::frame f{};
+static oled::frame f{};  // must live until show() is done
 f.text(0, 0, "hello");
-oled::show(f);
+static_cast<void>(oled::init() | async::seq(oled::show(f)) |
+                  hal::timeout_after(500 * ms) | async::start_detached());
 ----
+
+Every operation returns a sender: nothing happens until it is started, buffers
+must live until it completes, and errors are `hal::Error`. There are no timeout
+arguments. A device that never answers keeps its operation waiting, so put
+`hal::timeout_after` on it. Blocking code can use `hal::wait(sender, timeout)`.
+Drivers that pause or poll need the platform's timers (on stm32hal,
+`hal::clock::timer_irq` in `hal::interrupts`).
 
 Where `hal` has a concept for what the chip does (`hal::pixel_display`,
 `hal::dac_device`, `hal::flash_memory`...), the driver satisfies it, so code

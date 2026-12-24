@@ -5,11 +5,10 @@
 /// settings are groov writes:
 ///
 /// @code
-/// using oled = hal::device::ssd1306<hal::i2c<mcu::i2c1>>;  // address 0x3C
-/// oled::init();
-/// oled::frame f{};  f.set(10, 20);  f.text(0, 0, "hello");  oled::show(f);
-/// async::start_detached(oled::async_show(f));   // a bus with interrupts
-/// groov::sync_write(oled::regs("invert.on"_f = true));     // or oled::write(...)
+/// using oled = hal::device::ssd1306<bus>;  // address 0x3C, bus: a hal::i2c
+/// static oled::frame f{};  f.set(10, 20);  f.text(0, 0, "hello");
+/// oled::init() | async::seq(oled::show(f)) | async::start_detached(); // f must live until then
+/// oled::write("invert.on"_f = true);
 /// @endcode
 ///
 /// The SSD1306 is not register-addressed: it takes command bytes, some with
@@ -17,17 +16,19 @@
 /// embedded set, the value is ORed into the opcode (display on: 0xAE | 1),
 /// otherwise the opcode is followed by the value's bytes, low byte first.
 /// Pixels are not registers: show() sends a frame buffer as display data.
-#include <hal/device/detail/groov_bus.hpp>
+#include <hal/device/detail/bus.hpp>
 #include <hal/device/font5x7.hpp>
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
-#include <hal/time.hpp>
+#include <hal/sender.hpp>
 
+#include <async/concepts.hpp>
 #include <async/just.hpp>
 #include <async/just_result_of.hpp>
 #include <async/let_value.hpp>
-#include <async/variant_sender.hpp>
+#include <async/sequence.hpp>
+#include <async/then.hpp>
 #include <groov/groov.hpp>
 #include <stdx/ct_string.hpp>
 
@@ -37,43 +38,32 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace erworks::hal::device {
 /// @addtogroup ssd1306
 /// @{
 
 namespace ssd1306_detail {
-  using namespace mp_units::si::unit_symbols;
-
   inline constexpr std::uint16_t embedded = 0x100; ///< value ORed into opcode
 
   /// An I2C transfer carries one command and its parameters, after control
   /// byte 0x00 (Co = 0, D/C# = 0: commands follow).
   template <typename I2c, std::uint8_t Address>
   struct bus {
-    /// shortcut: a fixed timeout per command; pass one in if a driver needs
-    /// another.
-    static constexpr milliseconds timeout = 10 * ms;
-
     template <stdx::ct_string, auto Mask, auto IdMask, auto IdValue>
-    static auto write(std::uint16_t addr, decltype(Mask) value)
-      -> async::sender auto {
-      return async::just_result_of([=] {
-               auto const v = value | IdValue;
-               if (addr & embedded) {
-                 std::array<std::uint8_t, 2> const tx{
-                   0x00, static_cast<std::uint8_t>((addr & 0xFFU) | v)};
-                 return I2c{}.write(Address, tx, timeout);
-               }
-               std::array<std::uint8_t, 2 + sizeof(Mask)> tx{
-                 0x00, static_cast<std::uint8_t>(addr)};
-               for (std::size_t i = 0; i < sizeof(Mask); ++i) {
-                 tx[2 + i] = static_cast<std::uint8_t>(v >> (8 * i));
-               }
-               return I2c{}.write(Address, tx, timeout);
-             }) |
-             async::let_value(
-               [](result<> r) { return detail::from_result(r); });
+    static auto write(std::uint16_t addr, decltype(Mask) value) -> async::sender auto {
+      auto const v = value | IdValue;
+      if constexpr (sizeof(Mask) == 2) {
+        return detail::i2c_write<I2c>(Address, detail::to_bytes(0x00, addr, v, v >> 8U));
+      } else {
+        // An embedded value has no parameter byte.
+        bool const in_opcode = (addr & embedded) != 0;
+        return async::just(detail::to_bytes(0x00, in_opcode ? addr | v : addr, v)) |
+               async::let_value([in_opcode](auto const &tx) {
+                 return detail::bus<I2c>.write(Address, std::span{tx}.first(in_opcode ? 2 : 3));
+               });
+      }
     }
 
     /// Write-only over I2C: no reads.
@@ -169,7 +159,7 @@ namespace ssd1306_detail {
 
   /// @ingroup ssd1306
   /// hal::pixel_display for a panel with a frame in the MCU: fill and blit
-  /// draw into canvas, flush sends it with Panel::send(frame, t).
+  /// draw into canvas, flush sends it with Panel::show(frame).
   template <typename Panel>
   struct canvas_display {
     using pixel = mono;
@@ -178,30 +168,29 @@ namespace ssd1306_detail {
 
     static inline frame canvas{}; ///< what flush() sends
 
-    static auto fill(rect r, pixel c, milliseconds) -> result<> {
-      int const y1 = std::min<int>(r.y + r.height, height), x1 = std::min<int>(r.x + r.width, width);
-      for (int y = std::max<int>(r.y, 0); y < y1; ++y) {
-        for (int x = std::max<int>(r.x, 0); x < x1; ++x) {
-          canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), c.on);
+    static auto fill(rect r, pixel c) -> async::sender auto {
+      return async::just_result_of([=] {
+        int const y1 = std::min<int>(r.y + r.height, height), x1 = std::min<int>(r.x + r.width, width);
+        for (int y = std::max<int>(r.y, 0); y < y1; ++y) {
+          for (int x = std::max<int>(r.x, 0); x < x1; ++x) {
+            canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), c.on);
+          }
         }
-      }
-      return {};
+      });
     }
 
-    static auto blit(rect r, std::span<pixel const> px, milliseconds) -> result<> {
-      if (px.size() != std::size_t{r.width} * r.height) {
-        return std::unexpected(Error::bus);
-      }
-      for (unsigned i = 0; i < px.size(); ++i) {
-        int const x = r.x + static_cast<int>(i % r.width), y = r.y + static_cast<int>(i / r.width);
-        if (x >= 0 and y >= 0) {
-          canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), px[i].on);
-        }
-      }
-      return {};
+    static auto blit(rect r, std::span<pixel const> px) -> async::sender auto {
+      return check(px.size() == std::size_t{r.width} * r.height, Error::bus) | async::then([=] {
+               for (unsigned i = 0; i < px.size(); ++i) {
+                 int const x = r.x + static_cast<int>(i % r.width), y = r.y + static_cast<int>(i / r.width);
+                 if (x >= 0 and y >= 0) {
+                   canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), px[i].on);
+                 }
+               }
+             });
     }
 
-    static auto flush(milliseconds t) -> result<> { return Panel::send(canvas, t); }
+    static auto flush() -> async::sender auto { return Panel::show(canvas); }
   };
 
 } // namespace ssd1306_detail
@@ -209,7 +198,7 @@ namespace ssd1306_detail {
 /// An SSD1306; fill(), blit() and flush() are inherited.
 /// @tparam I2c the bus.
 /// @tparam Address the device address.
-template <i2c_bus I2c, std::uint8_t Address = 0x3C>
+template <i2c_driver I2c, std::uint8_t Address = 0x3C>
 struct ssd1306 : ssd1306_detail::canvas_display<ssd1306<I2c, Address>> {
   static constexpr std::uint16_t width  = ssd1306_detail::frame::width;
   static constexpr std::uint16_t height = ssd1306_detail::frame::height;
@@ -220,73 +209,36 @@ struct ssd1306 : ssd1306_detail::canvas_display<ssd1306<I2c, Address>> {
   using frame = ssd1306_detail::frame; ///< set(x, y), text(x, y, "..."), show(f)
 
   /// Settings from groov field values, e.g. write("invert.on"_f = true).
-  static auto write(auto &&...fields) -> result<> {
-    return detail::sync(
-      groov::write(regs(static_cast<decltype(fields) &&>(fields)...)));
+  static auto write(auto &&...fields) -> async::sender auto {
+    return groov::write(regs(std::forward<decltype(fields)>(fields)...));
   }
 
   /// The datasheet's power-on sequence (application note, 128x64, internal
   /// charge pump). Leaves the screen blank: show() a frame next.
-  static auto init() -> result<> {
+  static auto init() -> async::sender auto {
     using namespace groov::literals;
-    for (auto r :
-         {write("display.on"_f = false),
-          write("clock.divide"_f = 0, "clock.frequency"_f = 8),
-          write("multiplex.ratio"_f = height - 1),
-          write("display_offset.rows"_f = 0), write("start_line.line"_f = 0),
-          write("charge_pump.on"_f = true, "charge_pump.fixed"_f = 0b00010),
-          write("addressing.mode"_f = 0),
-          write("segment_remap.flip"_f = true), write("com_scan.flip"_f = true),
-          write("com_pins.fixed"_f = 0b0010, "com_pins.alternative"_f = true,
-                "com_pins.remap"_f = false),
-          write("contrast.level"_f = 0x7F),
-          write("precharge.phase1"_f = 1, "precharge.phase2"_f = 15),
-          write("vcomh.level"_f = 4), write("entire.on"_f = false),
-          write("invert.on"_f = false), write("display.on"_f = true)}) {
-      if (not r) {
-        return r;
-      }
-    }
-    return {};
+    return write("display.on"_f = false) |
+           async::seq(write("clock.divide"_f = 0, "clock.frequency"_f = 8)) |
+           async::seq(write("multiplex.ratio"_f = height - 1)) |
+           async::seq(write("display_offset.rows"_f = 0)) | async::seq(write("start_line.line"_f = 0)) |
+           async::seq(write("charge_pump.on"_f = true, "charge_pump.fixed"_f = 0b00010)) |
+           async::seq(write("addressing.mode"_f = 0)) | async::seq(write("segment_remap.flip"_f = true)) |
+           async::seq(write("com_scan.flip"_f = true)) |
+           async::seq(write("com_pins.fixed"_f = 0b0010, "com_pins.alternative"_f = true,
+                            "com_pins.remap"_f = false)) |
+           async::seq(write("contrast.level"_f = 0x7F)) |
+           async::seq(write("precharge.phase1"_f = 1, "precharge.phase2"_f = 15)) |
+           async::seq(write("vcomh.level"_f = 4)) | async::seq(write("entire.on"_f = false)) |
+           async::seq(write("invert.on"_f = false)) | async::seq(write("display.on"_f = true));
   }
 
-  /// hal::pixel_display: init(); the commands have their own timeout.
-  static auto init(milliseconds) -> result<> { return init(); }
-
-  /// The whole frame, at 100 kHz about 95 ms, at 400 kHz about 25 ms.
-  static auto show(frame const &f) -> result<> {
-    using namespace mp_units::si::unit_symbols;
-    return send(f, 200 * ms);
-  }
-
-  /// show() with a timeout for the frame transfer; flush() sends canvas so.
-  static auto send(frame const &f, milliseconds t) -> result<> {
-    if (auto r = whole_screen(); not r) {
-      return r;
-    }
-    return I2c{}.write(Address, f.bytes, t);
-  }
-
-  /// show() as a sender: the frame goes out from the bus interrupts, and f
-  /// must stay unchanged until it completes. The two short window commands
-  /// before it are still polled.
-  static auto async_show(frame const &f)
-    requires irq_i2c_bus<I2c>
-  {
-    auto const r = whole_screen();
-    return async::make_variant_sender(
-      r.has_value(), [&f] { return I2c{}.async_write(Address, f.bytes); },
-      [e = r.error_or(Error::bus)] { return async::just_error(e); });
-  }
-
-private:
-  static auto whole_screen() -> result<> {
+  /// The whole frame, at 100 kHz about 95 ms, at 400 kHz about 25 ms. f must stay
+  /// unchanged until it completes.
+  static auto show(frame const &f) -> async::sender auto {
     using namespace groov::literals;
-    if (auto r = write("columns.start"_f = 0, "columns.end"_f = width - 1);
-        not r) {
-      return r;
-    }
-    return write("pages.start"_f = 0, "pages.end"_f = height / 8 - 1);
+    return write("columns.start"_f = 0, "columns.end"_f = width - 1) |
+           async::seq(write("pages.start"_f = 0, "pages.end"_f = height / 8 - 1)) |
+           async::let_value([&f] { return detail::bus<I2c>.write(Address, std::as_bytes(std::span{f.bytes})); });
   }
 };
 

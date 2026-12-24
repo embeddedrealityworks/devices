@@ -51,7 +51,7 @@ struct bus : hal::onewire_base {
     return b;
   }
 };
-using probe = hal::device::ds18b20<bus, mock::clock>;
+using probe = hal::device::ds18b20<bus>;
 static_assert(hal::temperature_sensor<probe>);
 
 void scratchpad(std::int16_t raw) {
@@ -72,28 +72,28 @@ auto main() -> int {
 
   "skip ROM, convert, wait, read scratchpad"_test = [] {
     scratchpad(0x0191); // 25.0625 °C, the datasheet's example
-    expect(mc(probe::temperature(1000 * ms)) == 25062_i);
+    expect(mc(mock::wait(probe::temperature())) == 25062_i);
     expect(wire_log == std::vector<int>{0x100, 0xCC, 0x44, 0x100, 0xCC, 0xBE});
     expect(busy_bits == 0_u);
   };
 
   "negative: -10.125 °C"_test = [] {
     scratchpad(static_cast<std::int16_t>(0xFF5E));
-    expect(mc(probe::temperature(1000 * ms)) == -10125_i);
+    expect(mc(mock::wait(probe::temperature())) == -10125_i);
   };
 
   "a bad CRC, an empty bus, a stuck conversion"_test = [] {
     scratchpad(0x0191);
     pad[3] ^= 1;
-    expect(probe::temperature(1000 * ms).error() == hal::Error::bus);
+    expect(mock::wait(probe::temperature()).error() == hal::Error::bus);
     scratchpad(0x0191);
     pad.assign(9, 0xFF); // nobody drives the line
-    expect(probe::temperature(1000 * ms).error() == hal::Error::bus);
+    expect(mock::wait(probe::temperature()).error() == hal::Error::bus);
     scratchpad(0x0191);
     present = false;
-    expect(probe::temperature(1000 * ms).error() == hal::Error::absent);
+    expect(mock::wait(probe::temperature()).error() == hal::Error::absent);
     scratchpad(0x0191);
     busy_bits = ~0U;
-    expect(probe::temperature(50 * ms).error() == hal::Error::timeout);
+    expect(mock::wait(probe::temperature(), 50 * ms).error() == hal::Error::timeout);
   };
 }
