@@ -20,12 +20,13 @@ std::array<std::uint8_t, 64> file{};
 unsigned                     next = 0; // register the next read byte comes from
 
 void put_hex(std::uint8_t b) {
-  constexpr char digits[] = "0123456789ABCDEF";
-  wire += digits[b >> 4U];
-  wire += digits[b & 0xFU];
+  constexpr char digits[]  = "0123456789ABCDEF";
+  wire                    += digits[b >> 4U];
+  wire                    += digits[b & 0xFU];
 }
 
-using mock_spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> hal::result<> {
+using mock_spi = mock::spi_to<[](std::span<std::uint8_t const> tx,
+                                 std::span<std::uint8_t> rx) -> hal::result<> {
   for (auto const b : tx) {
     put_hex(b);
     next = b & 0x3FU;
@@ -36,7 +37,9 @@ using mock_spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std
   return {};
 }>;
 
-using mock_cs = mock::pin_to<[](bool high) { wire += high ? 'H' : 'L'; }>;
+using mock_cs = mock::pin_to<[](bool high) {
+  wire += high ? 'H' : 'L';
+}>;
 
 using gyro = hal::device::i3g4250d<mock_spi, mock_cs{}>;
 } // namespace
@@ -49,12 +52,15 @@ auto main() -> int {
     wire.clear();
     file[0x0F] = 0xD3;
     expect(mock::wait(gyro::init()).has_value());
-    expect(wire == "H" "L8FH" "L200FH") << wire;
+    expect(wire == "H"
+                   "L8FH"
+                   "L200FH")
+      << wire;
   };
 
   "init: a wrong WHO_AM_I is another chip (L3GD20: 0xD4)"_test = [] {
     wire.clear();
-    file[0x0F] = 0xD4;
+    file[0x0F]   = 0xD4;
     auto const r = mock::wait(gyro::init());
     expect(not r and r.error() == hal::Error::bus);
     expect(wire == "HL8FH") << wire;
@@ -71,7 +77,10 @@ auto main() -> int {
     expect(w.has_value() and w->x == 16 and w->y == -16 and w->z == -32768);
     static_assert(hal::gyroscope<gyro>);
     auto const g = mock::wait(gyro::angular_rate());
-    auto v = [](auto q) { return q.numerical_value_in(q.unit); };
-    expect(g.has_value() and v(g->x) == 140 and v(g->y) == -140 and v(g->z) == -286'720); // 8.75 m°/s a count
+    auto       v = [](auto q) {
+      return q.numerical_value_in(q.unit);
+    };
+    expect(g.has_value() and v(g->x) == 140 and v(g->y) == -140 and
+           v(g->z) == -286'720); // 8.75 m°/s a count
   };
 }

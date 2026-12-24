@@ -32,9 +32,10 @@ auto main() -> int {
     mock::reset();
     expect(mock::wait(lcd::init()).has_value());
     expect(mock::to == 0x27);
-    std::vector<bytes> const want{port(3, false), port(3, false), port(3, false), port(2, false),
-                                  port(2, false), port(8, false), port(0, false), port(0xC, false),
-                                  port(0, false), port(6, false), port(0, false), port(1, false)};
+    std::vector<bytes> const want{
+      port(3, false), port(3, false), port(3, false), port(2, false),
+      port(2, false), port(8, false), port(0, false), port(0xC, false),
+      port(0, false), port(6, false), port(0, false), port(1, false)};
     expect(mock::sent == want);
   };
 
@@ -44,17 +45,20 @@ auto main() -> int {
     expect(mock::sent == std::vector<bytes>{port(4, true), port(1, true)});
   };
 
-  "cursor: DDRAM rows 0x00, 0x40, then columns on (20x4: 0x14, 0x54)"_test = [] {
-    mock::reset();
-    expect(mock::wait(lcd::cursor(3, 1)).has_value()); // 0xC3
-    expect(mock::sent == std::vector<bytes>{port(0xC, false), port(3, false)});
-    mock::reset();
-    expect(mock::wait(lcd4::cursor(0, 3)).has_value()); // 0x80 | 0x54 = 0xD4
-    expect(mock::to == 0x3F);
-    expect(mock::sent == std::vector<bytes>{port(0xD, false), port(4, false)});
-    expect(not mock::wait(lcd::cursor(16, 0)).has_value());
-    expect(not mock::wait(lcd::cursor(0, 2)).has_value());
-  };
+  "cursor: DDRAM rows 0x00, 0x40, then columns on (20x4: 0x14, 0x54)"_test =
+    [] {
+      mock::reset();
+      expect(mock::wait(lcd::cursor(3, 1)).has_value()); // 0xC3
+      expect(mock::sent ==
+             std::vector<bytes>{port(0xC, false), port(3, false)});
+      mock::reset();
+      expect(mock::wait(lcd4::cursor(0, 3)).has_value()); // 0x80 | 0x54 = 0xD4
+      expect(mock::to == 0x3F);
+      expect(mock::sent ==
+             std::vector<bytes>{port(0xD, false), port(4, false)});
+      expect(not mock::wait(lcd::cursor(16, 0)).has_value());
+      expect(not mock::wait(lcd::cursor(0, 2)).has_value());
+    };
 
   "a bus error stops the sequence"_test = [] {
     mock::reset();

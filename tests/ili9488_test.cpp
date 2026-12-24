@@ -17,8 +17,10 @@ using mock::wire;
 namespace {
 // 'L'/'H' CS low/high, 'c'/'d' DC command/data, 'r'/'R' reset low/high,
 // bytes as two hex digits.
-using lcd = hal::device::ili9488<mock::spi, mock::pin<'L', 'H'>{},
-                                 mock::pin<'c', 'd'>{}, mock::pin<'r', 'R'>{}>;
+using lcd = hal::device::ili9488<mock::spi,
+                                 mock::pin<'L', 'H'>{},
+                                 mock::pin<'c', 'd'>{},
+                                 mock::pin<'r', 'R'>{}>;
 static_assert(hal::pixel_display<lcd>);
 } // namespace
 
@@ -29,13 +31,23 @@ auto main() -> int {
     [] {
       reset();
       expect(mock::wait(lcd::init()).has_value());
-      expect(wire == "HRrR" "Lc11dH" "Lc3Ad66H" "Lc36d28H" "Lc29dH") << wire;
+      expect(wire == "HRrR"
+                     "Lc11dH"
+                     "Lc3Ad66H"
+                     "Lc36d28H"
+                     "Lc29dH")
+        << wire;
     };
 
   "fill: window, RAMWR, then 3 bytes a pixel"_test = [] {
     reset();
     expect(mock::wait(lcd::fill(1, 2, 2, 1, {0x12, 0x34, 0x56})).has_value());
-    expect(wire == "L" "c2Ad00010002" "c2Bd00020002" "c2Cd" "123456123456" "H")
+    expect(wire == "L"
+                   "c2Ad00010002"
+                   "c2Bd00020002"
+                   "c2Cd"
+                   "123456123456"
+                   "H")
       << wire;
   };
 
@@ -51,7 +63,7 @@ auto main() -> int {
   "fill: more pixels than a chunk go out in several writes"_test = [] {
     reset();
     mock::writes_left = 5; // CASET, its params, RASET, its params, RAMWR...
-    auto const r = mock::wait(lcd::fill(0, 0, 100, 1, lcd::red));
+    auto const r      = mock::wait(lcd::fill(0, 0, 100, 1, lcd::red));
     expect(not r and r.error() == hal::Error::timeout); // ...then the pixels
     expect(wire.back() == 'H'); // CS goes up on an error
     reset();
@@ -62,8 +74,14 @@ auto main() -> int {
 
   "pixel_display fill: the same bytes as the old fill"_test = [] {
     reset();
-    expect(mock::wait(lcd::fill(hal::rect{1, 2, 2, 1}, {0x12, 0x34, 0x56})).has_value());
-    expect(wire == "L" "c2Ad00010002" "c2Bd00020002" "c2Cd" "123456123456" "H")
+    expect(mock::wait(lcd::fill(hal::rect{1, 2, 2, 1}, {0x12, 0x34, 0x56}))
+             .has_value());
+    expect(wire == "L"
+                   "c2Ad00010002"
+                   "c2Bd00020002"
+                   "c2Cd"
+                   "123456123456"
+                   "H")
       << wire;
   };
 
@@ -75,21 +93,21 @@ auto main() -> int {
     std::string px;
     for (unsigned row = 0; row < 8; ++row) {
       for (unsigned col = 0; col < 6; ++col) {
-        bool const on = col == 2 and ((0x5FU >> row) & 1U);
-        px += on ? "FFFFFF" : "000000";
+        bool const on  = col == 2 and ((0x5FU >> row) & 1U);
+        px            += on ? "FFFFFF" : "000000";
       }
     }
     expect(wire == "Lc2Ad000A000Fc2Bd0014001Bc2Cd" + px + "H");
   };
 
-  "text: scale 2 doubles the cell; past the right edge is left out"_test =
-    [] {
-      reset();
-      auto const x = mock::wait(lcd::text(470, 0, "ab", lcd::white, lcd::black, 2));
-      expect(x.has_value() and *x == 470U) << *x; // 12 px cell: no room
-      expect(wire.empty());
-      auto const y = mock::wait(lcd::text(0, 0, "a", lcd::white, lcd::black, 2));
-      expect(y.has_value() and *y == 12U);
-      expect(wire.starts_with("Lc2Ad0000000Bc2Bd0000000F")) << wire;
-    };
+  "text: scale 2 doubles the cell; past the right edge is left out"_test = [] {
+    reset();
+    auto const x =
+      mock::wait(lcd::text(470, 0, "ab", lcd::white, lcd::black, 2));
+    expect(x.has_value() and *x == 470U) << *x; // 12 px cell: no room
+    expect(wire.empty());
+    auto const y = mock::wait(lcd::text(0, 0, "a", lcd::white, lcd::black, 2));
+    expect(y.has_value() and *y == 12U);
+    expect(wire.starts_with("Lc2Ad0000000Bc2Bd0000000F")) << wire;
+  };
 }

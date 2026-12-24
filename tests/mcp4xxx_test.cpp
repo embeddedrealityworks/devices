@@ -19,19 +19,22 @@ std::string   wire; // 'L' CS low, 'H' CS high, bytes as two hex digits
 hal::result<> outcome{};
 
 void put_hex(std::uint8_t b) {
-  constexpr char digits[] = "0123456789ABCDEF";
-  wire += digits[b >> 4U];
-  wire += digits[b & 0xFU];
+  constexpr char digits[]  = "0123456789ABCDEF";
+  wire                    += digits[b >> 4U];
+  wire                    += digits[b & 0xFU];
 }
 
-using mock_spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t>) -> hal::result<> {
+using mock_spi = mock::spi_to<[](std::span<std::uint8_t const> tx,
+                                 std::span<std::uint8_t>) -> hal::result<> {
   for (auto const b : tx) {
     put_hex(b);
   }
   return outcome;
 }>;
 
-using mock_cs = mock::pin_to<[](bool high) { wire += high ? 'H' : 'L'; }>;
+using mock_cs = mock::pin_to<[](bool high) {
+  wire += high ? 'H' : 'L';
+}>;
 
 constexpr mock_cs cs{};
 using dac4822   = hal::device::mcp4822<mock_spi, cs>;

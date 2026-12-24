@@ -36,22 +36,35 @@
 namespace erworks::hal::device::detail {
 
 /// The bytes of one pixel on the wire.
-constexpr auto dcs_bytes(rgb888 c) -> std::array<std::byte, 3> { return to_bytes(c.r, c.g, c.b); }
-constexpr auto dcs_bytes(rgb565 c) -> std::array<std::byte, 2> { return to_bytes(c.v >> 8U, c.v); }
+constexpr auto dcs_bytes(rgb888 c) -> std::array<std::byte, 3> {
+  return to_bytes(c.r, c.g, c.b);
+}
+
+constexpr auto dcs_bytes(rgb565 c) -> std::array<std::byte, 2> {
+  return to_bytes(c.v >> 8U, c.v);
+}
 
 /// @ingroup mipi_dcs
 /// The part the TFT drivers share: window, fill, blit, text and commands.
 /// @tparam Pixel hal::rgb888 or hal::rgb565.
-template <spi_driver Spi, auto Cs, auto Dc, typename Pixel, std::uint16_t W, std::uint16_t H,
-          std::uint16_t XOff = 0, std::uint16_t YOff = 0>
+template <spi_driver Spi,
+          auto       Cs,
+          auto       Dc,
+          typename Pixel,
+          std::uint16_t W,
+          std::uint16_t H,
+          std::uint16_t XOff = 0,
+          std::uint16_t YOff = 0>
 struct mipi_dcs {
-  using pixel = Pixel;
+  using pixel                           = Pixel;
   static constexpr std::uint16_t width  = W;
   static constexpr std::uint16_t height = H;
 
   /// hal::pixel_display: one colour over r, clipped to the screen.
   static auto fill(rect r, pixel c) -> async::sender auto {
-    return draw(clip(r), [c](unsigned, unsigned) { return c; });
+    return draw(clip(r), [c](unsigned, unsigned) {
+      return c;
+    });
   }
 
   /// hal::pixel_display: r's pixels row by row from px (r.width x r.height of
@@ -59,19 +72,27 @@ struct mipi_dcs {
   /// completes.
   static auto blit(rect r, std::span<pixel const> px) -> async::sender auto {
     auto const v  = clip(r);
-    auto const dx = static_cast<unsigned>(v.x - r.x), dy = static_cast<unsigned>(v.y - r.y);
+    auto const dx = static_cast<unsigned>(v.x - r.x),
+               dy = static_cast<unsigned>(v.y - r.y);
     return check(px.size() == std::size_t{r.width} * r.height, Error::bus) |
-           async::seq(draw(v, [=, w = r.width](unsigned x, unsigned y) { return px[(y + dy) * w + x + dx]; }));
+           async::seq(draw(v, [=, w = r.width](unsigned x, unsigned y) {
+             return px[(y + dy) * w + x + dx];
+           }));
   }
 
   /// hal::pixel_display: drawn at once, nothing to send.
-  static auto flush() -> async::sender auto { return async::just(); }
+  static auto flush() -> async::sender auto {
+    return async::just();
+  }
 
   /// A w x h rectangle at (x, y) in one colour; clipped to the screen.
-  static auto fill(unsigned x, unsigned y, unsigned w, unsigned h, pixel c) -> async::sender auto {
+  static auto fill(unsigned x, unsigned y, unsigned w, unsigned h, pixel c)
+    -> async::sender auto {
     constexpr unsigned max = 0x7FFF; // off any screen
-    return fill(rect{static_cast<std::int16_t>(std::min(x, max)), static_cast<std::int16_t>(std::min(y, max)),
-                     static_cast<std::uint16_t>(std::min(w, max)), static_cast<std::uint16_t>(std::min(h, max))},
+    return fill(rect{static_cast<std::int16_t>(std::min(x, max)),
+                     static_cast<std::int16_t>(std::min(y, max)),
+                     static_cast<std::uint16_t>(std::min(w, max)),
+                     static_cast<std::uint16_t>(std::min(h, max))},
                 c);
   }
 
@@ -79,34 +100,48 @@ struct mipi_dcs {
   /// background (each character cell is drawn whole, 6x8 font pixels).
   /// Completes with the x after the last character; text past the right edge is
   /// left out. s must live until then.
-  static auto text(unsigned x, unsigned y, std::string_view s, pixel fg, pixel bg, unsigned scale = 1)
-    -> async::sender auto {
+  static auto text(unsigned         x,
+                   unsigned         y,
+                   std::string_view s,
+                   pixel            fg,
+                   pixel            bg,
+                   unsigned         scale = 1) -> async::sender auto {
     unsigned const cw   = font5x7::advance * scale;
     unsigned const ch   = (font5x7::height + 1) * scale;
     unsigned const room = y + ch > height or x > width ? 0 : (width - x) / cw;
+
     struct cursor {
       std::string_view left;
       unsigned         x;
     };
+
     auto const     fits = s.substr(0, room);
     unsigned const end  = x + static_cast<unsigned>(fits.size()) * cw;
     return repeat_while(
-             cursor{fits, x}, [](cursor const &c) { return not c.left.empty(); },
+             cursor{fits, x},
+             [](cursor const &c) {
+               return not c.left.empty();
+             },
              [=](cursor &c) {
                auto const *const columns = &font5x7::glyph(c.left.front());
-               rect const        cell{static_cast<std::int16_t>(c.x), static_cast<std::int16_t>(y),
-                               static_cast<std::uint16_t>(cw), static_cast<std::uint16_t>(ch)};
+               rect const        cell{static_cast<std::int16_t>(c.x),
+                                      static_cast<std::int16_t>(y),
+                                      static_cast<std::uint16_t>(cw),
+                                      static_cast<std::uint16_t>(ch)};
                c.left.remove_prefix(1);
                c.x += cw;
                return draw(cell, [=](unsigned px, unsigned py) {
                  unsigned const col = px / scale;
                  unsigned const row = py / scale;
-                 bool const     on =
-                   col < font5x7::width and row < font5x7::height and (((*columns)[col] >> row) & 1U);
+                 bool const     on  = col < font5x7::width and
+                                      row < font5x7::height and
+                                      (((*columns)[col] >> row) & 1U);
                  return on ? fg : bg;
                });
              }) |
-           async::then([end] { return end; });
+           async::then([end] {
+             return end;
+           });
   }
 
   static constexpr std::uint8_t swreset    = 0x01;
@@ -126,23 +161,29 @@ struct mipi_dcs {
     return with_chip_select(Cs, send(op, to_bytes(params...)));
   }
 
-  /// A reset pulse, then the wait until the panel takes commands. CS idles high.
+  /// A reset pulse, then the wait until the panel takes commands. CS idles
+  /// high.
   template <auto Rst>
   static auto hardware_reset() -> async::sender auto {
     using namespace units;
-    return set_pin<Cs>(Level::high) | async::seq(set_pin<Rst>(Level::high)) | async::seq(delay(1 * ms)) |
-           async::seq(set_pin<Rst>(Level::low)) | async::seq(delay(1 * ms)) | // 10 us minimum
+    return set_pin<Cs>(Level::high) | async::seq(set_pin<Rst>(Level::high)) |
+           async::seq(delay(1 * ms)) | async::seq(set_pin<Rst>(Level::low)) |
+           async::seq(delay(1 * ms)) | // 10 us minimum
            async::seq(set_pin<Rst>(Level::high)) | async::seq(delay(120 * ms));
   }
 
 private:
   /// DC low for the opcode, high for its parameters; CS is the caller's.
   template <std::size_t N>
-  static auto send(std::uint8_t op, std::array<std::byte, N> const &params) -> async::sender auto {
-    return async::just(to_bytes(op), params) | async::let_value([](auto const &cmd, auto const &data) {
+  static auto send(std::uint8_t op, std::array<std::byte, N> const &params)
+    -> async::sender auto {
+    return async::just(to_bytes(op), params) |
+           async::let_value([](auto const &cmd, auto const &data) {
              return set_pin<Dc>(Level::low) | async::seq(bus<Spi>.write(cmd)) |
                     async::seq(set_pin<Dc>(Level::high)) |
-                    async::seq(async::make_optional_sender(N != 0, [&data] { return bus<Spi>.write(data); }));
+                    async::seq(async::make_optional_sender(N != 0, [&data] {
+                      return bus<Spi>.write(data);
+                    }));
            });
   }
 
@@ -155,12 +196,14 @@ private:
   /// r cut to the screen; width 0 when nothing is left.
   static constexpr auto clip(rect r) -> rect {
     int const x0 = std::max<int>(r.x, 0), y0 = std::max<int>(r.y, 0);
-    int const x1 = std::min<int>(r.x + r.width, width), y1 = std::min<int>(r.y + r.height, height);
+    int const x1 = std::min<int>(r.x + r.width, width),
+              y1 = std::min<int>(r.y + r.height, height);
     if (x1 <= x0 or y1 <= y0) {
       return {};
     }
     return {static_cast<std::int16_t>(x0), static_cast<std::int16_t>(y0),
-            static_cast<std::uint16_t>(x1 - x0), static_cast<std::uint16_t>(y1 - y0)};
+            static_cast<std::uint16_t>(x1 - x0),
+            static_cast<std::uint16_t>(y1 - y0)};
   }
 
   /// The pixels still to send, and the chunk on the bus.
@@ -173,13 +216,16 @@ private:
     unsigned                                   x = 0, y = 0;
     std::array<std::byte, chunk * pixel_bytes> buffer{};
 
-    [[nodiscard]] auto more() const -> bool { return y < h; }
+    [[nodiscard]] auto more() const -> bool {
+      return y < h;
+    }
 
     /// The next chunk's bytes, in buffer.
     auto encode() -> std::span<std::byte const> {
       std::size_t n = 0;
       for (; more() and n < buffer.size(); n += pixel_bytes) {
-        std::ranges::copy(dcs_bytes(pixel_at(x, y)), buffer.begin() + static_cast<std::ptrdiff_t>(n));
+        std::ranges::copy(dcs_bytes(pixel_at(x, y)),
+                          buffer.begin() + static_cast<std::ptrdiff_t>(n));
         if (++x == w) {
           x = 0;
           ++y;
@@ -189,19 +235,25 @@ private:
     }
   };
 
-  /// The window (plus the panel's RAM offset), then pixel_at(x, y) for each of its
-  /// pixels, row by row. Nothing for an empty window.
+  /// The window (plus the panel's RAM offset), then pixel_at(x, y) for each of
+  /// its pixels, row by row. Nothing for an empty window.
   template <typename PixelAt>
   static auto draw(rect r, PixelAt pixel_at) -> async::sender auto {
     using state = painting<PixelAt>;
     return async::make_optional_sender(r.width != 0, [&] {
       return with_chip_select(
         Cs, send(caset, range(static_cast<unsigned>(r.x) + XOff, r.width)) |
-              async::seq(send(raset, range(static_cast<unsigned>(r.y) + YOff, r.height))) |
+              async::seq(send(
+                raset, range(static_cast<unsigned>(r.y) + YOff, r.height))) |
               async::seq(send(ramwr, std::array<std::byte, 0>{})) |
               async::seq(repeat_while(
-                state{pixel_at, r.width, r.height}, [](state const &p) { return p.more(); },
-                [](state &p) { return bus<Spi>.write(p.encode()); })));
+                state{pixel_at, r.width, r.height},
+                [](state const &p) {
+                  return p.more();
+                },
+                [](state &p) {
+                  return bus<Spi>.write(p.encode());
+                })));
     });
   }
 };

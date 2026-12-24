@@ -15,12 +15,12 @@ namespace hal = erworks::hal;
 using namespace hal::units;
 
 namespace {
-std::vector<std::uint8_t> sent;     // bytes written, a reset as 0x100
+std::vector<std::uint8_t> sent; // bytes written, a reset as 0x100
 std::vector<int>          wire_log;
 unsigned                  busy_bits = 0; // read_bit() 0s while converting
 std::deque<std::uint8_t>  pad;           // the scratchpad, read back
-bool                      present = true;
-unsigned                  bit_n = 0;
+bool                      present  = true;
+unsigned                  bit_n    = 0;
 std::uint8_t              byte_out = 0;
 
 struct bus : hal::onewire_base {
@@ -28,6 +28,7 @@ struct bus : hal::onewire_base {
     wire_log.push_back(0x100);
     return present ? hal::result<>{} : std::unexpected(hal::Error::absent);
   }
+
   static void write_bit(bool b) {
     byte_out = static_cast<std::uint8_t>(byte_out | (b ? 1U : 0U) << bit_n);
     if (++bit_n == 8) {
@@ -35,6 +36,7 @@ struct bus : hal::onewire_base {
       bit_n = byte_out = 0;
     }
   }
+
   static auto read_bit() -> bool {
     if (busy_bits > 0) {
       --busy_bits;
@@ -51,20 +53,31 @@ struct bus : hal::onewire_base {
     return b;
   }
 };
+
 using probe = hal::device::ds18b20<bus>;
 static_assert(hal::temperature_sensor<probe>);
 
 void scratchpad(std::int16_t raw) {
-  std::array<std::uint8_t, 9> p{static_cast<std::uint8_t>(raw), static_cast<std::uint8_t>(raw >> 8), 0x4B, 0x46,
-                                0x7F, 0xFF, 0x0C, 0x10, 0};
+  std::array<std::uint8_t, 9> p{static_cast<std::uint8_t>(raw),
+                                static_cast<std::uint8_t>(raw >> 8),
+                                0x4B,
+                                0x46,
+                                0x7F,
+                                0xFF,
+                                0x0C,
+                                0x10,
+                                0};
   p[8] = hal::onewire_base::crc8(std::span{p}.first(8));
   pad.assign(p.begin(), p.end());
   wire_log.clear();
-  present = true;
+  present   = true;
   busy_bits = 5;
-  bit_n = 0;
+  bit_n     = 0;
 }
-auto mc(hal::result<hal::millicelsius> r) { return r->numerical_value_in(r->unit); }
+
+auto mc(hal::result<hal::millicelsius> r) {
+  return r->numerical_value_in(r->unit);
+}
 } // namespace
 
 auto main() -> int {
@@ -94,6 +107,7 @@ auto main() -> int {
     expect(mock::wait(probe::temperature()).error() == hal::Error::absent);
     scratchpad(0x0191);
     busy_bits = ~0U;
-    expect(mock::wait(probe::temperature(), 50 * ms).error() == hal::Error::timeout);
+    expect(mock::wait(probe::temperature(), 50 * ms).error() ==
+           hal::Error::timeout);
   };
 }

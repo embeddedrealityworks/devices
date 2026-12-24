@@ -7,10 +7,11 @@
 ///
 /// @code
 /// using imu = hal::device::lsm303agr<bus>; // bus: a hal::i2c
-/// imu::init();                    // checks WHO_AM_I, 100 Hz, continuous
-/// imu::accel();                   // completes with mg, +-2 g
-/// imu::mag();                     // completes with counts of 1.5 mgauss
-/// imu::acceleration(), imu::magnetic_field(): hal::accelerometer, hal::magnetometer
+/// imu::init();  // checks WHO_AM_I, 100 Hz, continuous
+/// imu::accel(); // completes with mg, +-2 g
+/// imu::mag();   // completes with counts of 1.5 mgauss
+/// imu::acceleration();   // hal::accelerometer
+/// imu::magnetic_field(); // hal::magnetometer
 /// @endcode
 #include <hal/device/detail/bus.hpp>
 #include <hal/device/detail/groov_bus.hpp>
@@ -33,34 +34,54 @@ namespace lsm303agr_detail {
   using u8 = std::uint8_t;
 
   template <typename Bus>
-  using accel = groov::group<
-    "lsm303agr_a", Bus,
-    // ODR 5 (100 Hz), low power off, the three axes on.
-    groov::reg<"ctrl1", u8, 0x20, groov::w::replace,
-               groov::field<"odr", u8, 7, 4>, groov::field<"lpen", bool, 3, 3>,
-               groov::field<"axes", u8, 2, 0>>,
-    // Block update (no half-old samples), +-2 g, 12-bit high resolution.
-    groov::reg<"ctrl4", u8, 0x23, groov::w::replace,
-               groov::field<"bdu", bool, 7, 7>, groov::field<"ble", bool, 6, 6>,
-               groov::field<"fs", u8, 5, 4>, groov::field<"hr", bool, 3, 3>,
-               groov::field<"st", u8, 2, 1>, groov::field<"spi3w", bool, 0, 0>>>;
+  using accel =
+    groov::group<"lsm303agr_a",
+                 Bus,
+                 // ODR 5 (100 Hz), low power off, the three axes on.
+                 groov::reg<"ctrl1",
+                            u8,
+                            0x20,
+                            groov::w::replace,
+                            groov::field<"odr", u8, 7, 4>,
+                            groov::field<"lpen", bool, 3, 3>,
+                            groov::field<"axes", u8, 2, 0>>,
+                 // Block update (no half-old samples), +-2 g, 12-bit high
+                 // resolution.
+                 groov::reg<"ctrl4",
+                            u8,
+                            0x23,
+                            groov::w::replace,
+                            groov::field<"bdu", bool, 7, 7>,
+                            groov::field<"ble", bool, 6, 6>,
+                            groov::field<"fs", u8, 5, 4>,
+                            groov::field<"hr", bool, 3, 3>,
+                            groov::field<"st", u8, 2, 1>,
+                            groov::field<"spi3w", bool, 0, 0>>>;
 
   template <typename Bus>
-  using mag = groov::group<
-    "lsm303agr_m", Bus,
-    // Temperature compensation, 10 Hz, continuous mode.
-    groov::reg<"cfg_a", u8, 0x60, groov::w::replace,
-               groov::field<"comp_temp", bool, 7, 7>,
-               groov::field<"reboot", bool, 6, 6>,
-               groov::field<"soft_rst", bool, 5, 5>,
-               groov::field<"lp", bool, 4, 4>, groov::field<"odr", u8, 3, 2>,
-               groov::field<"md", u8, 1, 0>>,
-    groov::reg<"cfg_c", u8, 0x62, groov::w::replace,
-               groov::field<"int_on_pin", bool, 6, 6>,
-               groov::field<"i2c_dis", bool, 5, 5>,
-               groov::field<"bdu", bool, 4, 4>, groov::field<"ble", bool, 3, 3>,
-               groov::field<"self_test", bool, 1, 1>,
-               groov::field<"drdy_on_pin", bool, 0, 0>>>;
+  using mag = groov::group<"lsm303agr_m",
+                           Bus,
+                           // Temperature compensation, 10 Hz, continuous mode.
+                           groov::reg<"cfg_a",
+                                      u8,
+                                      0x60,
+                                      groov::w::replace,
+                                      groov::field<"comp_temp", bool, 7, 7>,
+                                      groov::field<"reboot", bool, 6, 6>,
+                                      groov::field<"soft_rst", bool, 5, 5>,
+                                      groov::field<"lp", bool, 4, 4>,
+                                      groov::field<"odr", u8, 3, 2>,
+                                      groov::field<"md", u8, 1, 0>>,
+                           groov::reg<"cfg_c",
+                                      u8,
+                                      0x62,
+                                      groov::w::replace,
+                                      groov::field<"int_on_pin", bool, 6, 6>,
+                                      groov::field<"i2c_dis", bool, 5, 5>,
+                                      groov::field<"bdu", bool, 4, 4>,
+                                      groov::field<"ble", bool, 3, 3>,
+                                      groov::field<"self_test", bool, 1, 1>,
+                                      groov::field<"drdy_on_pin", bool, 0, 0>>>;
 } // namespace lsm303agr_detail
 
 /// An LSM303AGR: a hal::accelerometer and hal::magnetometer.
@@ -81,18 +102,19 @@ struct lsm303agr {
     using namespace groov::literals;
     return detail::i2c_expect<I2c>(accel_address, 0x0F, 0x33) |
            async::seq(detail::i2c_expect<I2c>(mag_address, 0x4F, 0x40)) |
+           async::seq(groov::write(accel_regs(
+             "ctrl1.odr"_f = 5, "ctrl1.lpen"_f = false, "ctrl1.axes"_f = 7))) |
+           async::seq(groov::write(accel_regs(
+             "ctrl4.bdu"_f = true, "ctrl4.ble"_f = false, "ctrl4.fs"_f = 0,
+             "ctrl4.hr"_f = true, "ctrl4.st"_f = 0, "ctrl4.spi3w"_f = false))) |
            async::seq(groov::write(
-             accel_regs("ctrl1.odr"_f = 5, "ctrl1.lpen"_f = false, "ctrl1.axes"_f = 7))) |
-           async::seq(groov::write(accel_regs("ctrl4.bdu"_f = true, "ctrl4.ble"_f = false,
-                                              "ctrl4.fs"_f = 0, "ctrl4.hr"_f = true,
-                                              "ctrl4.st"_f = 0, "ctrl4.spi3w"_f = false))) |
-           async::seq(groov::write(mag_regs("cfg_a.comp_temp"_f = true, "cfg_a.reboot"_f = false,
-                                            "cfg_a.soft_rst"_f = false, "cfg_a.lp"_f = false,
-                                            "cfg_a.odr"_f = 0, "cfg_a.md"_f = 0))) |
-           async::seq(groov::write(mag_regs("cfg_c.int_on_pin"_f = false, "cfg_c.i2c_dis"_f = false,
-                                            "cfg_c.bdu"_f = true, "cfg_c.ble"_f = false,
-                                            "cfg_c.self_test"_f = false,
-                                            "cfg_c.drdy_on_pin"_f = false)));
+             mag_regs("cfg_a.comp_temp"_f = true, "cfg_a.reboot"_f = false,
+                      "cfg_a.soft_rst"_f = false, "cfg_a.lp"_f = false,
+                      "cfg_a.odr"_f = 0, "cfg_a.md"_f = 0))) |
+           async::seq(groov::write(mag_regs(
+             "cfg_c.int_on_pin"_f = false, "cfg_c.i2c_dis"_f = false,
+             "cfg_c.bdu"_f = true, "cfg_c.ble"_f = false,
+             "cfg_c.self_test"_f = false, "cfg_c.drdy_on_pin"_f = false)));
   }
 
   /// Completes with the acceleration in mg (high resolution: 12 bits
@@ -100,7 +122,9 @@ struct lsm303agr {
   static auto accel() -> async::sender auto {
     // OUT_X_L_A, bit 7 for address auto-increment.
     return burst(accel_address, 0x28 | 0x80) | async::then([](xyz const &r) {
-             auto const mg = [](std::int16_t v) { return static_cast<std::int16_t>(v >> 4); };
+             auto const mg = [](std::int16_t v) {
+               return static_cast<std::int16_t>(v >> 4);
+             };
              return xyz{mg(r.x), mg(r.y), mg(r.z)};
            });
   }
@@ -115,7 +139,8 @@ struct lsm303agr {
     return accel() | async::then([](xyz const &a) {
              auto mm = [](std::int32_t mg) {
                return mg * 980'665 / 100'000 *
-                      (mp_units::si::milli<mp_units::si::metre> / (mp_units::si::second * mp_units::si::second));
+                      (mp_units::si::milli<mp_units::si::metre> /
+                       (mp_units::si::second * mp_units::si::second));
              };
              return vec3<mm_per_s2>{mm(a.x), mm(a.y), mm(a.z)};
            });
@@ -124,14 +149,20 @@ struct lsm303agr {
   /// The magnetic field in nT (150 a count): a hal::magnetometer.
   static auto magnetic_field() -> async::sender auto {
     return mag() | async::then([](xyz const &m) {
-             auto nt = [](std::int32_t c) { return c * 150 * mp_units::si::nano<mp_units::si::tesla>; };
+             auto nt = [](std::int32_t c) {
+               return c * 150 * mp_units::si::nano<mp_units::si::tesla>;
+             };
              return vec3<nanotesla>{nt(m.x), nt(m.y), nt(m.z)};
            });
   }
 
 private:
-  static auto burst(std::uint8_t address, std::uint8_t first) -> async::sender auto {
-    return detail::i2c_read<I2c, 6>(address, first) | async::then([](auto const &b) { return detail::to_xyz(b); });
+  static auto burst(std::uint8_t address, std::uint8_t first) -> async::sender
+    auto {
+    return detail::i2c_read<I2c, 6>(address, first) |
+           async::then([](auto const &b) {
+             return detail::to_xyz(b);
+           });
   }
 };
 

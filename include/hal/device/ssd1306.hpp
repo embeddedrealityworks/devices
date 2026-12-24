@@ -5,9 +5,12 @@
 /// settings are groov writes:
 ///
 /// @code
-/// using oled = hal::device::ssd1306<bus>;  // address 0x3C, bus: a hal::i2c
-/// static oled::frame f{};  f.set(10, 20);  f.text(0, 0, "hello");
-/// oled::init() | async::seq(oled::show(f)) | async::start_detached(); // f must live until then
+/// using oled = hal::device::ssd1306<bus>; // address 0x3C, bus: a hal::i2c
+/// static oled::frame f{};
+/// f.set(10, 20);
+/// f.text(0, 0, "hello");
+/// // f must live until then
+/// oled::init() | async::seq(oled::show(f)) | async::start_detached();
 /// oled::write("invert.on"_f = true);
 /// @endcode
 ///
@@ -52,16 +55,20 @@ namespace ssd1306_detail {
   template <typename I2c, std::uint8_t Address>
   struct bus {
     template <stdx::ct_string, auto Mask, auto IdMask, auto IdValue>
-    static auto write(std::uint16_t addr, decltype(Mask) value) -> async::sender auto {
+    static auto write(std::uint16_t addr, decltype(Mask) value) -> async::sender
+      auto {
       auto const v = value | IdValue;
       if constexpr (sizeof(Mask) == 2) {
-        return detail::i2c_write<I2c>(Address, detail::to_bytes(0x00, addr, v, v >> 8U));
+        return detail::i2c_write<I2c>(Address,
+                                      detail::to_bytes(0x00, addr, v, v >> 8U));
       } else {
         // An embedded value has no parameter byte.
         bool const in_opcode = (addr & embedded) != 0;
-        return async::just(detail::to_bytes(0x00, in_opcode ? addr | v : addr, v)) |
+        return async::just(
+                 detail::to_bytes(0x00, in_opcode ? addr | v : addr, v)) |
                async::let_value([in_opcode](auto const &tx) {
-                 return detail::bus<I2c>.write(Address, std::span{tx}.first(in_opcode ? 2 : 3));
+                 return detail::bus<I2c>.write(
+                   Address, std::span{tx}.first(in_opcode ? 2 : 3));
                });
       }
     }
@@ -89,7 +96,8 @@ namespace ssd1306_detail {
   /// Datasheet section 9 (command table), the commands init and show use.
   template <typename Bus>
   using group = groov::group<
-    "ssd1306", Bus,
+    "ssd1306",
+    Bus,
     flag<"display", 0xAE, groov::field<"on", bool, 0, 0>>,
     flag<"entire", 0xA4, groov::field<"on", bool, 0, 0>>, ///< ignore RAM
     flag<"invert", 0xA6, groov::field<"on", bool, 0, 0>>,
@@ -97,22 +105,34 @@ namespace ssd1306_detail {
     flag<"com_scan", 0xC0, groov::field<"flip", bool, 3, 3>>,
     flag<"start_line", 0x40, groov::field<"line", u8, 5, 0>>,
     cmd8<"contrast", 0x81, groov::field<"level", u8, 7, 0>>,
-    cmd8<"charge_pump", 0x8D, groov::field<"on", bool, 2, 2>,
+    cmd8<"charge_pump",
+         0x8D,
+         groov::field<"on", bool, 2, 2>,
          groov::field<"fixed", u8, 7, 3>>, ///< 0b00010: 0x14 on, 0x10 off
     cmd8<"multiplex", 0xA8, groov::field<"ratio", u8, 5, 0>>, ///< rows - 1
     cmd8<"display_offset", 0xD3, groov::field<"rows", u8, 5, 0>>,
-    cmd8<"clock", 0xD5, groov::field<"divide", u8, 3, 0>,
+    cmd8<"clock",
+         0xD5,
+         groov::field<"divide", u8, 3, 0>,
          groov::field<"frequency", u8, 7, 4>>,
-    cmd8<"precharge", 0xD9, groov::field<"phase1", u8, 3, 0>,
+    cmd8<"precharge",
+         0xD9,
+         groov::field<"phase1", u8, 3, 0>,
          groov::field<"phase2", u8, 7, 4>>,
-    cmd8<"com_pins", 0xDA, groov::field<"fixed", u8, 3, 0>, ///< 0b0010
+    cmd8<"com_pins",
+         0xDA,
+         groov::field<"fixed", u8, 3, 0>, ///< 0b0010
          groov::field<"alternative", bool, 4, 4>,
          groov::field<"remap", bool, 5, 5>>,
     cmd8<"vcomh", 0xDB, groov::field<"level", u8, 6, 4>>,
     cmd8<"addressing", 0x20, groov::field<"mode", u8, 1, 0>>, ///< 0 horizontal
-    cmd16<"columns", 0x21, groov::field<"start", u8, 7, 0>,
+    cmd16<"columns",
+          0x21,
+          groov::field<"start", u8, 7, 0>,
           groov::field<"end", u8, 15, 8>>,
-    cmd16<"pages", 0x22, groov::field<"start", u8, 7, 0>,
+    cmd16<"pages",
+          0x22,
+          groov::field<"start", u8, 7, 0>,
           groov::field<"end", u8, 15, 8>>,
     // Page addressing (SSD1306 mode 2, the SH1106's only mode).
     flag<"page", 0xB0, groov::field<"index", u8, 2, 0>>,
@@ -162,7 +182,7 @@ namespace ssd1306_detail {
   /// draw into canvas, flush sends it with Panel::show(frame).
   template <typename Panel>
   struct canvas_display {
-    using pixel = mono;
+    using pixel                           = mono;
     static constexpr std::uint16_t width  = frame::width;
     static constexpr std::uint16_t height = frame::height;
 
@@ -170,27 +190,34 @@ namespace ssd1306_detail {
 
     static auto fill(rect r, pixel c) -> async::sender auto {
       return async::just_result_of([=] {
-        int const y1 = std::min<int>(r.y + r.height, height), x1 = std::min<int>(r.x + r.width, width);
+        int const y1 = std::min<int>(r.y + r.height, height),
+                  x1 = std::min<int>(r.x + r.width, width);
         for (int y = std::max<int>(r.y, 0); y < y1; ++y) {
           for (int x = std::max<int>(r.x, 0); x < x1; ++x) {
-            canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), c.on);
+            canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y),
+                       c.on);
           }
         }
       });
     }
 
     static auto blit(rect r, std::span<pixel const> px) -> async::sender auto {
-      return check(px.size() == std::size_t{r.width} * r.height, Error::bus) | async::then([=] {
+      return check(px.size() == std::size_t{r.width} * r.height, Error::bus) |
+             async::then([=] {
                for (unsigned i = 0; i < px.size(); ++i) {
-                 int const x = r.x + static_cast<int>(i % r.width), y = r.y + static_cast<int>(i / r.width);
+                 int const x = r.x + static_cast<int>(i % r.width),
+                           y = r.y + static_cast<int>(i / r.width);
                  if (x >= 0 and y >= 0) {
-                   canvas.set(static_cast<unsigned>(x), static_cast<unsigned>(y), px[i].on);
+                   canvas.set(static_cast<unsigned>(x),
+                              static_cast<unsigned>(y), px[i].on);
                  }
                }
              });
     }
 
-    static auto flush() -> async::sender auto { return Panel::show(canvas); }
+    static auto flush() -> async::sender auto {
+      return Panel::show(canvas);
+    }
   };
 
 } // namespace ssd1306_detail
@@ -206,7 +233,8 @@ struct ssd1306 : ssd1306_detail::canvas_display<ssd1306<I2c, Address>> {
   static constexpr auto regs =
     ssd1306_detail::group<ssd1306_detail::bus<I2c, Address>>{};
 
-  using frame = ssd1306_detail::frame; ///< set(x, y), text(x, y, "..."), show(f)
+  using frame =
+    ssd1306_detail::frame; ///< set(x, y), text(x, y, "..."), show(f)
 
   /// Settings from groov field values, e.g. write("invert.on"_f = true).
   static auto write(auto &&...fields) -> async::sender auto {
@@ -220,25 +248,36 @@ struct ssd1306 : ssd1306_detail::canvas_display<ssd1306<I2c, Address>> {
     return write("display.on"_f = false) |
            async::seq(write("clock.divide"_f = 0, "clock.frequency"_f = 8)) |
            async::seq(write("multiplex.ratio"_f = height - 1)) |
-           async::seq(write("display_offset.rows"_f = 0)) | async::seq(write("start_line.line"_f = 0)) |
-           async::seq(write("charge_pump.on"_f = true, "charge_pump.fixed"_f = 0b00010)) |
-           async::seq(write("addressing.mode"_f = 0)) | async::seq(write("segment_remap.flip"_f = true)) |
+           async::seq(write("display_offset.rows"_f = 0)) |
+           async::seq(write("start_line.line"_f = 0)) |
+           async::seq(write("charge_pump.on"_f    = true,
+                            "charge_pump.fixed"_f = 0b00010)) |
+           async::seq(write("addressing.mode"_f = 0)) |
+           async::seq(write("segment_remap.flip"_f = true)) |
            async::seq(write("com_scan.flip"_f = true)) |
-           async::seq(write("com_pins.fixed"_f = 0b0010, "com_pins.alternative"_f = true,
-                            "com_pins.remap"_f = false)) |
+           async::seq(write("com_pins.fixed"_f       = 0b0010,
+                            "com_pins.alternative"_f = true,
+                            "com_pins.remap"_f       = false)) |
            async::seq(write("contrast.level"_f = 0x7F)) |
-           async::seq(write("precharge.phase1"_f = 1, "precharge.phase2"_f = 15)) |
-           async::seq(write("vcomh.level"_f = 4)) | async::seq(write("entire.on"_f = false)) |
-           async::seq(write("invert.on"_f = false)) | async::seq(write("display.on"_f = true));
+           async::seq(
+             write("precharge.phase1"_f = 1, "precharge.phase2"_f = 15)) |
+           async::seq(write("vcomh.level"_f = 4)) |
+           async::seq(write("entire.on"_f = false)) |
+           async::seq(write("invert.on"_f = false)) |
+           async::seq(write("display.on"_f = true));
   }
 
-  /// The whole frame, at 100 kHz about 95 ms, at 400 kHz about 25 ms. f must stay
-  /// unchanged until it completes.
+  /// The whole frame, at 100 kHz about 95 ms, at 400 kHz about 25 ms. f must
+  /// stay unchanged until it completes.
   static auto show(frame const &f) -> async::sender auto {
     using namespace groov::literals;
     return write("columns.start"_f = 0, "columns.end"_f = width - 1) |
-           async::seq(write("pages.start"_f = 0, "pages.end"_f = height / 8 - 1)) |
-           async::let_value([&f] { return detail::bus<I2c>.write(Address, std::as_bytes(std::span{f.bytes})); });
+           async::seq(
+             write("pages.start"_f = 0, "pages.end"_f = height / 8 - 1)) |
+           async::let_value([&f] {
+             return detail::bus<I2c>.write(Address,
+                                           std::as_bytes(std::span{f.bytes}));
+           });
   }
 };
 

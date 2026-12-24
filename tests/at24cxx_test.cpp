@@ -19,13 +19,14 @@ struct chip {
   std::vector<std::uint8_t> mem;
   std::size_t               addr_bytes = 1;
   std::uint32_t             page = 8, window = 256;
-  std::uint32_t             ptr = 0;
+  std::uint32_t             ptr  = 0;
   int                       busy = 0, writes = 0, polls = 0;
   bool                      stuck = false; // the next write never finishes
-  std::vector<std::uint8_t> devs; // device address of each write
+  std::vector<std::uint8_t> devs;          // device address of each write
 
-  auto transfer(std::uint8_t dev, std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx)
-    -> hal::result<> {
+  auto transfer(std::uint8_t                  dev,
+                std::span<std::uint8_t const> tx,
+                std::span<std::uint8_t>       rx) -> hal::result<> {
     if ((dev & 0xF8U) != 0x50U) {
       return std::unexpected(hal::Error::nack);
     }
@@ -59,7 +60,9 @@ struct chip {
 
 inline chip the;
 
-using bus = mock::i2c_to<[](std::uint8_t a, std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) {
+using bus = mock::i2c_to<[](std::uint8_t                  a,
+                            std::span<std::uint8_t const> tx,
+                            std::span<std::uint8_t>       rx) {
   return the.transfer(a, tx, rx);
 }>;
 
@@ -68,7 +71,7 @@ void fresh(std::uint32_t bytes, std::uint32_t page) {
   the.mem        = std::vector<std::uint8_t>(bytes, 0x00);
   the.page       = page;
   the.addr_bytes = bytes > 2048 ? 2 : 1;
-  the.window     = bytes > 2048 ? 0x1'0000U : 0x100U;
+  the.window     = bytes > 2048 ? 0x10000U : 0x100U;
 }
 
 auto pattern(std::size_t n, std::uint8_t from) -> std::vector<std::byte> {
@@ -123,7 +126,10 @@ auto main() -> int {
     fresh(256, 8);
     expect(e::block_at(13) == hal::flash_block{8, 8});
     expect(mock::wait(e::erase(13)).has_value());
-    expect(std::ranges::all_of(the.mem.begin() + 8, the.mem.begin() + 16, [](auto b) { return b == 0xFF; }));
+    expect(std::ranges::all_of(the.mem.begin() + 8, the.mem.begin() + 16,
+                               [](auto b) {
+                                 return b == 0xFF;
+                               }));
     expect(the.mem[7] == 0 and the.mem[16] == 0);
   };
 
@@ -136,6 +142,7 @@ auto main() -> int {
     std::vector<std::byte> back(2);
     expect(mock::wait(e::read(255, back)).error() == hal::Error::denied);
     the.stuck = true;
-    expect(mock::wait(e::program(0, v), 100 * ms).error() == hal::Error::timeout);
+    expect(mock::wait(e::program(0, v), 100 * ms).error() ==
+           hal::Error::timeout);
   };
 }

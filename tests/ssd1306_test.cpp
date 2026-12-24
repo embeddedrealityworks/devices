@@ -17,13 +17,15 @@ std::vector<bytes> sent;
 std::uint8_t       to{};
 hal::result<>      outcome{};
 
-using mock_i2c = mock::i2c_to<[](std::uint8_t addr, std::span<std::uint8_t const> tx, std::span<std::uint8_t>) -> hal::result<> {
+using mock_i2c = mock::i2c_to<[](std::uint8_t                  addr,
+                                 std::span<std::uint8_t const> tx,
+                                 std::span<std::uint8_t>) -> hal::result<> {
   to = addr;
   sent.emplace_back(tx.begin(), tx.end());
   return outcome;
 }>;
 
-using oled     = hal::device::ssd1306<mock_i2c>;
+using oled = hal::device::ssd1306<mock_i2c>;
 static_assert(hal::pixel_display<oled>);
 } // namespace
 
@@ -35,26 +37,33 @@ auto main() -> int {
     sent.clear();
     expect(mock::wait(oled::write("display.on"_f = true)).has_value());
     expect(to == 0x3C);
-    expect(sent == std::vector<bytes>{{0x00, 0xAF}});
+    expect(sent == std::vector<bytes>{
+                     {0x00, 0xAF}
+    });
   };
 
   "a command with a parameter sends both"_test = [] {
     sent.clear();
     expect(mock::wait(oled::write("contrast.level"_f = 0x7F)).has_value());
-    expect(mock::wait(oled::write("charge_pump.on"_f = true,
-                       "charge_pump.fixed"_f = 0b00010))
+    expect(mock::wait(oled::write("charge_pump.on"_f    = true,
+                                  "charge_pump.fixed"_f = 0b00010))
              .has_value());
     expect(mock::wait(oled::write("columns.start"_f = 0, "columns.end"_f = 127))
              .has_value());
-    expect(sent == std::vector<bytes>{
-                     {0x00, 0x81, 0x7F}, {0x00, 0x8D, 0x14}, {0x00, 0x21, 0, 127}});
+    expect(sent ==
+           std::vector<bytes>{
+             {0x00, 0x81, 0x7F},
+             {0x00, 0x8D, 0x14},
+             {0x00, 0x21, 0, 127}
+    });
   };
 
   "init ends with the display on"_test = [] {
     sent.clear();
     expect(mock::wait(oled::init()).has_value());
     expect(sent.size() == 16_u);
-    expect(sent.front() == bytes{0x00, 0xAE} and sent.back() == bytes{0x00, 0xAF});
+    expect(sent.front() == bytes{0x00, 0xAE} and
+           sent.back() == bytes{0x00, 0xAF});
   };
 
   "show sends the frame as display data"_test = [] {

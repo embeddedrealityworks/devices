@@ -47,20 +47,23 @@ struct ws2812 {
 
   /// The colours, first LED first; more than N is Error::bus.
   static auto write(std::span<rgb888 const> leds) -> async::sender auto {
-    return check(leds.size() <= N, Error::bus) |
-           async::let_value([leds] { return detail::bus<Spi>.write(encode(leds)); });
+    return check(leds.size() <= N, Error::bus) | async::let_value([leds] {
+             return detail::bus<Spi>.write(encode(leds));
+           });
   }
 
 private:
   static inline std::array<std::byte, 12 * N + latch> buffer{};
 
   /// The strip's bytes, latch included, in buffer.
-  static auto encode(std::span<rgb888 const> leds) -> std::span<std::byte const> {
+  static auto encode(std::span<rgb888 const> leds)
+    -> std::span<std::byte const> {
     std::size_t n = 0;
     for (auto const &c : leds) {
       for (std::uint8_t const b : {c.g, c.r, c.b}) {
         for (unsigned i = 0; i < 8; i += 2) { // two data bits an SPI byte
-          buffer[n++] = static_cast<std::byte>(code(b >> (7 - i)) << 4U | code(b >> (6 - i)));
+          buffer[n++] = static_cast<std::byte>(code(b >> (7 - i)) << 4U |
+                                               code(b >> (6 - i)));
         }
       }
     }
@@ -68,7 +71,9 @@ private:
     return std::span{buffer}.first(n + latch);
   }
 
-  static constexpr auto code(unsigned bit) -> std::uint8_t { return (bit & 1U) != 0 ? 0b1110 : 0b1000; }
+  static constexpr auto code(unsigned bit) -> std::uint8_t {
+    return (bit & 1U) != 0 ? 0b1110 : 0b1000;
+  }
 };
 
 /// @}

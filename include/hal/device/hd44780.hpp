@@ -5,8 +5,9 @@
 /// on PCF8574A boards), 4-bit mode: a hal::text_display.
 ///
 /// @code
-/// using lcd = hal::device::hd44780<bus>;  // 16x2 at 0x27, bus: a hal::i2c
-/// lcd::init() | async::seq(lcd::cursor(0, 1)) | async::seq(lcd::write("hello"));
+/// using lcd = hal::device::hd44780<bus>; // 16x2 at 0x27, bus: a hal::i2c
+/// lcd::init() | async::seq(lcd::cursor(0, 1)) |
+///   async::seq(lcd::write("hello"));
 /// @endcode
 ///
 /// The backpack's port: P0 RS, P1 RW (kept low), P2 EN, P3 backlight, P4-P7
@@ -38,10 +39,13 @@ namespace erworks::hal::device {
 /// @tparam Address the backpack's: 0x27, or 0x3F with a PCF8574A.
 /// @tparam Columns characters a row.
 /// @tparam Rows the rows.
-template <i2c_driver I2c, std::uint8_t Address = 0x27, std::uint8_t Columns = 16,
-          std::uint8_t Rows = 2>
+template <i2c_driver   I2c,
+          std::uint8_t Address = 0x27,
+          std::uint8_t Columns = 16,
+          std::uint8_t Rows    = 2>
 struct hd44780 {
-  static_assert(Rows >= 1 and Rows <= 4 and Columns <= 40, "hd44780: 1 to 4 rows, up to 40 columns");
+  static_assert(Rows >= 1 and Rows <= 4 and Columns <= 40,
+                "hd44780: 1 to 4 rows, up to 40 columns");
   static constexpr std::uint8_t columns = Columns;
   static constexpr std::uint8_t rows    = Rows;
 
@@ -50,12 +54,18 @@ struct hd44780 {
   static auto init() -> async::sender auto {
     using namespace units;
     constexpr std::array<milliseconds, 3> waits{5 * ms, 1 * ms, 1 * ms};
-    constexpr std::array                  settings{two_lines, display_on, left_to_right};
+    constexpr std::array settings{two_lines, display_on, left_to_right};
     return delay(50 * ms) | // after VCC rises
-           async::seq(detail::for_each(
-             waits, [](milliseconds wait) { return nibble(0x3, false) | async::seq(delay(wait)); })) |
+           async::seq(detail::for_each(waits,
+                                       [](milliseconds wait) {
+                                         return nibble(0x3, false) |
+                                                async::seq(delay(wait));
+                                       })) |
            async::seq(nibble(0x2, false)) | // 4-bit from here
-           async::seq(detail::for_each(settings, [](std::uint8_t c) { return byte(c, false); })) |
+           async::seq(detail::for_each(settings,
+                                       [](std::uint8_t c) {
+                                         return byte(c, false);
+                                       })) |
            async::seq(clear());
   }
 
@@ -67,10 +77,13 @@ struct hd44780 {
 
   /// Where the next write starts; past the edge is Error::bus.
   static auto cursor(std::uint8_t col, std::uint8_t row) -> async::sender auto {
-    return check(col < Columns and row < Rows, Error::bus) | async::let_value([col, row] {
+    return check(col < Columns and row < Rows, Error::bus) |
+           async::let_value([col, row] {
              // Rows 2 and 3 continue rows 0 and 1 in DDRAM.
-             constexpr std::array<std::uint8_t, 4> start{0x00, 0x40, Columns, 0x40 + Columns};
-             return byte(static_cast<std::uint8_t>(0x80 | (start[row] + col)), false);
+             constexpr std::array<std::uint8_t, 4> start{0x00, 0x40, Columns,
+                                                         0x40 + Columns};
+             return byte(static_cast<std::uint8_t>(0x80 | (start[row] + col)),
+                         false);
            });
   }
 
@@ -78,7 +91,10 @@ struct hd44780 {
   /// must live until it completes.
   static auto write(std::string_view s) -> async::sender auto {
     return repeat_while(
-      s, [](std::string_view left) { return not left.empty(); },
+      s,
+      [](std::string_view left) {
+        return not left.empty();
+      },
       [](std::string_view &left) {
         auto const c = static_cast<std::uint8_t>(left.front());
         left.remove_prefix(1);
@@ -88,11 +104,13 @@ struct hd44780 {
 
 private:
   static constexpr std::uint8_t rs = 0x01, en = 0x04, backlight = 0x08;
-  static constexpr std::uint8_t two_lines = 0x28, display_on = 0x0C, left_to_right = 0x06;
+  static constexpr std::uint8_t two_lines = 0x28, display_on = 0x0C,
+                                left_to_right = 0x06;
 
   static auto nibble(std::uint8_t n, bool data) -> async::sender auto {
     auto const port = n << 4U | backlight | (data ? rs : 0U);
-    return detail::i2c_write<I2c>(Address, detail::to_bytes(port | en, port)); // falling EN latches
+    return detail::i2c_write<I2c>(
+      Address, detail::to_bytes(port | en, port)); // falling EN latches
   }
 
   static auto byte(std::uint8_t b, bool data) -> async::sender auto {

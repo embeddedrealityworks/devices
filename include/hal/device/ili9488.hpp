@@ -14,10 +14,10 @@
 ///   async::seq(lcd::text(10, 10, "hello", lcd::white, lcd::black, 3));
 /// @endcode
 ///
-/// Pins: Cs, Dc (low: command, high: data) and Rst are hal::gpio outputs set up by
-/// the application, as is the backlight.
-/// Commands, window, fill, blit and text are the MIPI DCS part
-/// (detail/mipi_dcs.hpp); a hal::pixel_display of hal::rgb888.
+/// Pins: Cs, Dc (low: command, high: data) and Rst are hal::gpio outputs set up
+/// by the application, as is the backlight. Commands, window, fill, blit and
+/// text are the MIPI DCS part (detail/mipi_dcs.hpp); a hal::pixel_display of
+/// hal::rgb888.
 #include <hal/device/detail/mipi_dcs.hpp>
 #include <hal/display.hpp>
 #include <hal/spi.hpp>
@@ -59,10 +59,14 @@ struct ili9488 : detail::mipi_dcs<Spi, Cs, Dc, rgb888, 480, 320> {
   /// shows fine on them); add the vendor's sequence if colours look off.
   static auto init() -> async::sender auto {
     using namespace units;
-    return dcs::template hardware_reset<Rst>() | async::seq(dcs::command(dcs::sleep_out)) |
-           async::seq(delay(120 * ms)) | async::seq(dcs::command(dcs::colmod, 0x66)) | // 18 bits a pixel
-           // MV (row/column exchange: landscape), BGR (the panel's colour order).
-           async::seq(dcs::command(dcs::madctl, 0x28)) | async::seq(dcs::command(dcs::display_on));
+    return dcs::template hardware_reset<Rst>() |
+           async::seq(dcs::command(dcs::sleep_out)) |
+           async::seq(delay(120 * ms)) |
+           async::seq(dcs::command(dcs::colmod, 0x66)) | // 18 bits a pixel
+           // MV (row/column exchange: landscape), BGR (the panel's colour
+           // order).
+           async::seq(dcs::command(dcs::madctl, 0x28)) |
+           async::seq(dcs::command(dcs::display_on));
   }
 };
 

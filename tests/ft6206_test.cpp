@@ -32,7 +32,9 @@ auto main() -> int {
 
   "touch: one point, 12-bit coordinates, event bits dropped"_test = [] {
     mock::reset();
-    mock::replies = {{0x01, 0x81, 0x23, 0x40, 0xEF}}; // x 0x123, y 0x0EF
+    mock::replies = {
+      {0x01, 0x81, 0x23, 0x40, 0xEF}
+    }; // x 0x123, y 0x0EF
     auto const p = mock::wait(touch::touch());
     expect(p.has_value() and p->has_value());
     expect((*p)->x == 0x123 and (*p)->y == 0xEF);
@@ -41,7 +43,10 @@ auto main() -> int {
 
   "touch: none, and the 0x0F after power-up, are no point"_test = [] {
     mock::reset();
-    mock::replies = {{0x00, 0, 0, 0, 0}, {0x0F, 0, 0, 0, 0}};
+    mock::replies = {
+      {0x00, 0, 0, 0, 0},
+      {0x0F, 0, 0, 0, 0}
+    };
     expect(mock::wait(touch::touch())->has_value() == false);
     expect(mock::wait(touch::touch())->has_value() == false);
   };

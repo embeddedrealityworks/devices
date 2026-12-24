@@ -165,7 +165,7 @@ InsertTrailingCommas: None
 IntegerLiteralSeparator:
   Binary:          4
   BinaryMinDigits: 8
-  Decimal:         4
+  Decimal:         3
   DecimalMinDigits: 6
   Hex:             4
   HexMinDigits:    6

@@ -19,30 +19,35 @@ using namespace hal::units;
 
 namespace {
 struct card {
-  bool                                  present = true, v2 = true, hc = true;
-  bool                                  selected = false, app = false;
-  int                                   acmd41_busy = 2, busy = 0;
-  std::deque<std::uint8_t>              out;
-  std::vector<std::uint8_t>             cmd, data;
-  bool                                  receiving = false;
-  std::uint32_t                         write_arg = 0;
-  std::vector<std::uint32_t>            args17, args24;
-  std::vector<std::uint8_t>             cmds;
-  std::map<std::uint32_t, std::vector<std::uint8_t>> blocks; // by command argument
+  bool                       present = true, v2 = true, hc = true;
+  bool                       selected = false, app = false;
+  int                        acmd41_busy = 2, busy = 0;
+  std::deque<std::uint8_t>   out;
+  std::vector<std::uint8_t>  cmd, data;
+  bool                       receiving = false;
+  std::uint32_t              write_arg = 0;
+  std::vector<std::uint32_t> args17, args24;
+  std::vector<std::uint8_t>  cmds;
+  std::map<std::uint32_t, std::vector<std::uint8_t>>
+    blocks; // by command argument
 
-  static constexpr std::array<std::uint8_t, 16> csd_v2{0x40, 0x0E, 0x00, 0x32, 0x5B, 0x59, 0x00, 0x00,
-                                                       0x3B, 0x37, 0x7F, 0x80, 0x0A, 0x40, 0x00, 0x01};
+  static constexpr std::array<std::uint8_t, 16> csd_v2{
+    0x40, 0x0E, 0x00, 0x32, 0x5B, 0x59, 0x00, 0x00,
+    0x3B, 0x37, 0x7F, 0x80, 0x0A, 0x40, 0x00, 0x01};
   // v1: READ_BL_LEN 9, C_SIZE 4095, C_SIZE_MULT 7: 4096 * 512 blocks (1 GB)
-  static constexpr std::array<std::uint8_t, 16> csd_v1{0x00, 0x26, 0x00, 0x32, 0x5F, 0x59, 0x83, 0xFF,
-                                                       0xC0, 0x03, 0x80, 0x00, 0x00, 0x00, 0x00, 0x01};
+  static constexpr std::array<std::uint8_t, 16> csd_v1{
+    0x00, 0x26, 0x00, 0x32, 0x5F, 0x59, 0x83, 0xFF,
+    0xC0, 0x03, 0x80, 0x00, 0x00, 0x00, 0x00, 0x01};
 
   void reply(std::initializer_list<std::uint8_t> b) {
     out.push_back(0xFF); // one byte of NCR
     out.insert(out.end(), b);
   }
+
   void execute() {
     auto const c   = static_cast<std::uint8_t>(cmd[0] & 0x3FU);
-    auto const arg = std::uint32_t{cmd[1]} << 24U | std::uint32_t{cmd[2]} << 16U |
+    auto const arg = std::uint32_t{cmd[1]} << 24U |
+                     std::uint32_t{cmd[2]} << 16U |
                      std::uint32_t{cmd[3]} << 8U | cmd[4];
     cmds.push_back(c);
     bool const was_app = std::exchange(app, false);
@@ -60,7 +65,8 @@ struct card {
     } else if (c == 41 and was_app) {
       reply({static_cast<std::uint8_t>(acmd41_busy-- > 0 ? 0x01 : 0x00)});
     } else if (c == 58) {
-      reply({0x00, static_cast<std::uint8_t>(hc ? 0xC0 : 0x80), 0xFF, 0x80, 0x00});
+      reply(
+        {0x00, static_cast<std::uint8_t>(hc ? 0xC0 : 0x80), 0xFF, 0x80, 0x00});
     } else if (c == 16) {
       reply({0x00});
     } else if (c == 9) {
@@ -84,6 +90,7 @@ struct card {
       reply({0x04});
     }
   }
+
   auto byte(std::uint8_t in) -> std::uint8_t {
     if (not selected or not present) {
       return 0xFF;
@@ -123,11 +130,15 @@ struct card {
     return 0xFF;
   }
 };
+
 inline card sd;
 
-using cs = mock::pin_to<[](bool high) { sd.selected = not high; }>;
+using cs = mock::pin_to<[](bool high) {
+  sd.selected = not high;
+}>;
 
-using spi = mock::spi_to<[](std::span<std::uint8_t const> tx, std::span<std::uint8_t> rx) -> hal::result<> {
+using spi = mock::spi_to<[](std::span<std::uint8_t const> tx,
+                            std::span<std::uint8_t>       rx) -> hal::result<> {
   for (std::size_t i = 0; i < std::max(tx.size(), rx.size()); ++i) {
     auto const out = sd.byte(i < tx.size() ? tx[i] : 0xFF);
     if (i < rx.size()) {
@@ -145,7 +156,8 @@ auto main() -> int {
   using namespace boost::ut;
 
   "capacity from both CSD layouts"_test = [] {
-    static_assert(card_t::capacity(card::csd_v2) == (0x3B37U + 1U) * 1024U); // 7.4 GB
+    static_assert(card_t::capacity(card::csd_v2) ==
+                  (0x3B37U + 1U) * 1024U); // 7.4 GB
     static_assert(card_t::capacity(card::csd_v1) == 4096U * 512U);
   };
 
@@ -154,7 +166,8 @@ auto main() -> int {
     expect(mock::wait(card_t::init()).has_value());
     expect(card_t::block_addressed);
     expect(card_t::block_count() == (0x3B37U + 1U) * 1024U);
-    expect(std::ranges::find(sd.cmds, std::uint8_t{16}) == sd.cmds.end()); // no CMD16 on HC
+    expect(std::ranges::find(sd.cmds, std::uint8_t{16}) ==
+           sd.cmds.end()); // no CMD16 on HC
     std::vector<std::byte> blk(1024);
     for (std::size_t i = 0; i < blk.size(); ++i) {
       blk[i] = static_cast<std::byte>(i * 3);
