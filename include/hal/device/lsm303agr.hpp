@@ -1,14 +1,17 @@
 #pragma once
 
-// LSM303AGR accelerometer and magnetometer on I2C (STM32F3-Discovery
-// MB1035E): the accelerometer at 0x19, the magnetometer at 0x1E. Their
-// control registers are groov groups; the samples are one six-byte burst.
-//
-//   using imu = hal::device::lsm303agr<hal::i2c<mcu::i2c1>>;
-//   imu::init();                    // checks WHO_AM_I, 100 Hz, continuous
-//   auto a = imu::accel();          // mg, +-2 g
-//   auto m = imu::mag();            // counts of 1.5 mgauss
-//   imu::acceleration(t), imu::magnetic_field(t): hal::accelerometer, hal::magnetometer
+/// @defgroup lsm303agr LSM303AGR accelerometer, magnetometer
+/// LSM303AGR accelerometer and magnetometer on I2C (STM32F3-Discovery
+/// MB1035E): the accelerometer at 0x19, the magnetometer at 0x1E. Their
+/// control registers are groov groups; the samples are one six-byte burst.
+///
+/// @code
+/// using imu = hal::device::lsm303agr<hal::i2c<mcu::i2c1>>;
+/// imu::init();                    // checks WHO_AM_I, 100 Hz, continuous
+/// auto a = imu::accel();          // mg, +-2 g
+/// auto m = imu::mag();            // counts of 1.5 mgauss
+/// imu::acceleration(t), imu::magnetic_field(t): hal::accelerometer, hal::magnetometer
+/// @endcode
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
@@ -20,6 +23,8 @@
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup lsm303agr
+/// @{
 
 namespace lsm303agr_detail {
   using u8 = std::uint8_t;
@@ -55,6 +60,8 @@ namespace lsm303agr_detail {
                groov::field<"drdy_on_pin", bool, 0, 0>>>;
 } // namespace lsm303agr_detail
 
+/// An LSM303AGR: a hal::accelerometer and hal::magnetometer.
+/// @tparam I2c the bus.
 template <i2c_bus I2c>
 struct lsm303agr {
   static constexpr std::uint8_t accel_address = 0x19;
@@ -65,8 +72,8 @@ struct lsm303agr {
   static constexpr auto mag_regs =
     lsm303agr_detail::mag<detail::i2c_regs<I2c, mag_address>>{};
 
-  // Both parts answer with their WHO_AM_I (else Error::bus: another chip);
-  // then 100 Hz accelerometer, 10 Hz magnetometer, both continuous.
+  /// Both parts answer with their WHO_AM_I (else Error::bus: another chip);
+  /// then 100 Hz accelerometer, 10 Hz magnetometer, both continuous.
   static auto init() -> result<> {
     using namespace groov::literals;
     if (auto r = who_am_i(accel_address, 0x0F, 0x33); not r) {
@@ -101,8 +108,8 @@ struct lsm303agr {
       "cfg_c.drdy_on_pin"_f = false)));
   }
 
-  // Acceleration in mg (high resolution: 12 bits left-justified, 1 mg a
-  // count at +-2 g).
+  /// Acceleration in mg (high resolution: 12 bits left-justified, 1 mg a
+  /// count at +-2 g).
   static auto accel() -> result<xyz> {
     // OUT_X_L_A, bit 7 for address auto-increment.
     auto r = burst(accel_address, 0x28 | 0x80);
@@ -114,7 +121,7 @@ struct lsm303agr {
     return r;
   }
 
-  // The magnetic field in counts of 1.5 mgauss.
+  /// The magnetic field in counts of 1.5 mgauss.
   static auto mag() -> result<xyz> {
     return burst(mag_address, 0x68); // OUTX_L_REG_M; increments by itself
   }
@@ -159,4 +166,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

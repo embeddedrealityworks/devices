@@ -1,18 +1,21 @@
 #pragma once
 
-// Semtech SX1276/77/78/79 (RFM95W...) LoRa radio on SPI (mode 0, up to
-// 10 MHz): a hal::packet_radio on the PA_BOOST pin. Explicit header, coding
-// rate 4/5, payload CRC on, the public sync word; spreading factor and
-// bandwidth are template parameters (radio_config.bitrate is not used:
-// LoRa's rate follows from them).
-//
-//   using radio = hal::device::sx1276<hal::spi<mcu::spi1>, cs, hal::clock>;  // SF7, 125 kHz
-//   radio{}.init({.frequency = 868'100'000 * Hz, .power_dbm = 14}, 10 * ms);
-//   radio{}.send(packet, 1000 * ms);
-//   auto n = radio{}.receive(buf, 5000 * ms);
-//
-// shortcut: polled IRQ flags (no DIO0 interrupt), no FSK modem; wire DIO0
-// to a pin_irq when the CPU should sleep while it listens.
+/// @defgroup sx1276 SX1276 LoRa radio
+/// Semtech SX1276/77/78/79 (RFM95W...) LoRa radio on SPI (mode 0, up to
+/// 10 MHz): a hal::packet_radio on the PA_BOOST pin. Explicit header, coding
+/// rate 4/5, payload CRC on, the public sync word; spreading factor and
+/// bandwidth are template parameters (radio_config.bitrate is not used:
+/// LoRa's rate follows from them).
+///
+/// @code
+/// using radio = hal::device::sx1276<hal::spi<mcu::spi1>, cs, hal::clock>;  // SF7, 125 kHz
+/// radio{}.init({.frequency = 868'100'000 * Hz, .power_dbm = 14}, 10 * ms);
+/// radio{}.send(packet, 1000 * ms);
+/// auto n = radio{}.receive(buf, 5000 * ms);
+/// @endcode
+///
+/// shortcut: polled IRQ flags (no DIO0 interrupt), no FSK modem; wire DIO0
+/// to a pin_irq when the CPU should sleep while it listens.
 #include <hal/error.hpp>
 #include <hal/radio.hpp>
 #include <hal/spi.hpp>
@@ -25,6 +28,8 @@
 #include <span>
 
 namespace erworks::hal::device {
+/// @addtogroup sx1276
+/// @{
 
 /// An SX1276 in LoRa mode: a hal::packet_radio.
 /// @tparam Spi the bus.
@@ -168,7 +173,7 @@ private:
     }
     return b[1];
   }
-  // Polls RegIrqFlags for a flag; clears them all and returns them.
+  /// Polls RegIrqFlags for a flag; clears them all and returns them.
   static auto wait_flag(std::uint8_t flag, milliseconds t) -> result<std::uint8_t> {
     auto const expired = Clock{}.deadline(t);
     while (true) {
@@ -187,4 +192,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

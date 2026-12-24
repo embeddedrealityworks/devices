@@ -1,14 +1,17 @@
 #pragma once
 
-// I3G4250D three-axis gyroscope on 4-wire SPI (mode 3, up to 10 MHz;
-// STM32F3-Discovery MB1035E: SPI1, CS on PE3). Its control register is a
-// groov group; the samples are one six-byte burst.
-//
-//   constexpr hal::pin<mcu::gpioe, 3> gyro_cs{};
-//   using gyro = hal::device::i3g4250d<hal::spi<mcu::spi1, {.max_speed = 10 * MHz,
-//                                      .mode = hal::SpiMode::mode3}>, gyro_cs>;
-//   gyro::init();                  // checks WHO_AM_I, 100 Hz, +-245 dps
-//   auto w = gyro::rate();         // counts of 8.75 mdps
+/// @defgroup i3g4250d I3G4250D gyroscope
+/// I3G4250D three-axis gyroscope on 4-wire SPI (mode 3, up to 10 MHz;
+/// STM32F3-Discovery MB1035E: SPI1, CS on PE3). Its control register is a
+/// groov group; the samples are one six-byte burst.
+///
+/// @code
+/// constexpr hal::pin<mcu::gpioe, 3> gyro_cs{};
+/// using gyro = hal::device::i3g4250d<hal::spi<mcu::spi1, {.max_speed = 10 * MHz,
+///                                    .mode = hal::SpiMode::mode3}>, gyro_cs>;
+/// gyro::init();                  // checks WHO_AM_I, 100 Hz, +-245 dps
+/// auto w = gyro::rate();         // counts of 8.75 mdps
+/// @endcode
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/error.hpp>
 #include <hal/sensor.hpp>
@@ -20,6 +23,8 @@
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup i3g4250d
+/// @{
 
 namespace i3g4250d_detail {
   using u8 = std::uint8_t;
@@ -33,14 +38,17 @@ namespace i3g4250d_detail {
                groov::field<"pd", bool, 3, 3>, groov::field<"axes", u8, 2, 0>>>;
 } // namespace i3g4250d_detail
 
+/// An I3G4250D: a hal::gyroscope.
+/// @tparam Spi the bus, mode 3.
+/// @tparam Cs the chip select pin.
 template <spi_bus Spi, auto Cs>
 struct i3g4250d {
   using bus = detail::st_spi_regs<Spi, Cs>;
 
   static constexpr auto regs = i3g4250d_detail::group<bus>{};
 
-  // CS idles high; the pin and the SPI bus are the application's to set up.
-  // WHO_AM_I 0xD3 (else Error::bus: another chip), then powered at 100 Hz.
+  /// CS idles high; the pin and the SPI bus are the application's to set up.
+  /// WHO_AM_I 0xD3 (else Error::bus: another chip), then powered at 100 Hz.
   static auto init() -> result<> {
     using namespace groov::literals;
     Cs.write(true);
@@ -56,7 +64,7 @@ struct i3g4250d {
                                           "ctrl1.axes"_f = 7)));
   }
 
-  // Angular rate in counts of 8.75 mdps (+-245 dps, the reset range).
+  /// Angular rate in counts of 8.75 mdps (+-245 dps, the reset range).
   static auto rate() -> result<xyz> {
     std::array<std::uint8_t, 6> rx{};
     // OUT_X_L, read with auto-increment.
@@ -79,4 +87,5 @@ struct i3g4250d {
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

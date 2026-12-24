@@ -1,16 +1,19 @@
 #pragma once
 
-// HD44780 character LCD behind a PCF8574 I2C backpack (address 0x27, or 0x3F
-// on PCF8574A boards), 4-bit mode: a hal::text_display.
-//
-//   using lcd = hal::device::hd44780<hal::i2c<mcu::i2c1>, hal::clock>;  // 16x2 at 0x27
-//   lcd::init(10 * ms);
-//   lcd::cursor(0, 1, 10 * ms);  lcd::write("hello", 10 * ms);
-//
-// The backpack's port: P0 RS, P1 RW (kept low), P2 EN, P3 backlight, P4-P7
-// D4-D7. Each nibble is one I2C write of two port bytes, EN high then low;
-// an I2C byte (90 us at 100 kHz) outlasts both the EN pulse (450 ns) and a
-// command (37 us), so only clear and the power-on steps wait.
+/// @defgroup hd44780 HD44780 character LCD
+/// HD44780 character LCD behind a PCF8574 I2C backpack (address 0x27, or 0x3F
+/// on PCF8574A boards), 4-bit mode: a hal::text_display.
+///
+/// @code
+/// using lcd = hal::device::hd44780<hal::i2c<mcu::i2c1>, hal::clock>;  // 16x2 at 0x27
+/// lcd::init(10 * ms);
+/// lcd::cursor(0, 1, 10 * ms);  lcd::write("hello", 10 * ms);
+/// @endcode
+///
+/// The backpack's port: P0 RS, P1 RW (kept low), P2 EN, P3 backlight, P4-P7
+/// D4-D7. Each nibble is one I2C write of two port bytes, EN high then low;
+/// an I2C byte (90 us at 100 kHz) outlasts both the EN pulse (450 ns) and a
+/// command (37 us), so only clear and the power-on steps wait.
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
@@ -21,7 +24,15 @@
 #include <string_view>
 
 namespace erworks::hal::device {
+/// @addtogroup hd44780
+/// @{
 
+/// A character LCD: a hal::text_display.
+/// @tparam I2c the bus.
+/// @tparam Clock times the waits.
+/// @tparam Address the backpack's: 0x27, or 0x3F with a PCF8574A.
+/// @tparam Columns characters a row.
+/// @tparam Rows the rows.
 template <i2c_bus I2c, monotonic_clock Clock, std::uint8_t Address = 0x27, std::uint8_t Columns = 16,
           std::uint8_t Rows = 2>
 struct hd44780 {
@@ -29,8 +40,8 @@ struct hd44780 {
   static constexpr std::uint8_t columns = Columns;
   static constexpr std::uint8_t rows    = Rows;
 
-  // The datasheet's 4-bit initialisation by instruction (figure 24), then
-  // two lines, display on without cursor, cleared, left to right.
+  /// The datasheet's 4-bit initialisation by instruction (figure 24), then
+  /// two lines, display on without cursor, cleared, left to right.
   static auto init(milliseconds t) -> result<> {
     using namespace mp_units::si::unit_symbols;
     Clock{}.delay(50 * ms); // after VCC rises
@@ -51,7 +62,7 @@ struct hd44780 {
     return clear(t);
   }
 
-  // Blank, cursor home.
+  /// Blank, cursor home.
   static auto clear(milliseconds t) -> result<> {
     using namespace mp_units::si::unit_symbols;
     auto const r = byte(0x01, false, t);
@@ -59,7 +70,7 @@ struct hd44780 {
     return r;
   }
 
-  // Where the next write starts; past the edge is Error::bus.
+  /// Where the next write starts; past the edge is Error::bus.
   static auto cursor(std::uint8_t col, std::uint8_t row, milliseconds t) -> result<> {
     if (col >= Columns or row >= Rows) {
       return std::unexpected(Error::bus);
@@ -69,7 +80,7 @@ struct hd44780 {
     return byte(static_cast<std::uint8_t>(0x80 | (start[row] + col)), false, t);
   }
 
-  // Characters from the cursor on (the module's ROM: ASCII 0x20 to 0x7D).
+  /// Characters from the cursor on (the module's ROM: ASCII 0x20 to 0x7D).
   static auto write(std::string_view s, milliseconds t) -> result<> {
     for (char const c : s) {
       if (auto r = byte(static_cast<std::uint8_t>(c), true, t); not r) {
@@ -96,4 +107,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

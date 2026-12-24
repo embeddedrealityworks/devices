@@ -1,18 +1,21 @@
 #pragma once
 
-// Nordic nRF24L01+ 2.4 GHz radio on SPI (mode 0, up to 10 MHz) and a CE
-// pin: a hal::packet_radio. Fixed 32-byte payloads, the first byte the
-// packet's length (up to 31 bytes), 2-byte CRC, the reset addresses
-// (E7E7E7E7E7) on pipe 0, no auto-acknowledge, so any two radios on the
-// same channel and rate talk.
-//
-//   using radio = hal::device::nrf24l01<hal::spi<mcu::spi1>, cs, ce, hal::clock>;
-//   radio{}.init({.frequency = 2'476'000'000U * Hz, .bitrate = 250'000 * Hz}, 10 * ms);
-//   radio{}.send(packet, 10 * ms);
-//   auto n = radio{}.receive(buf, 1000 * ms);
-//
-// shortcut: no auto-ack/retries and no addresses of its own; add them
-// (dynamic payloads, EN_AA, SETUP_RETR) when a link must be reliable.
+/// @defgroup nrf24l01 nRF24L01+ radio
+/// Nordic nRF24L01+ 2.4 GHz radio on SPI (mode 0, up to 10 MHz) and a CE
+/// pin: a hal::packet_radio. Fixed 32-byte payloads, the first byte the
+/// packet's length (up to 31 bytes), 2-byte CRC, the reset addresses
+/// (E7E7E7E7E7) on pipe 0, no auto-acknowledge, so any two radios on the
+/// same channel and rate talk.
+///
+/// @code
+/// using radio = hal::device::nrf24l01<hal::spi<mcu::spi1>, cs, ce, hal::clock>;
+/// radio{}.init({.frequency = 2'476'000'000U * Hz, .bitrate = 250'000 * Hz}, 10 * ms);
+/// radio{}.send(packet, 10 * ms);
+/// auto n = radio{}.receive(buf, 1000 * ms);
+/// @endcode
+///
+/// shortcut: no auto-ack/retries and no addresses of its own; add them
+/// (dynamic payloads, EN_AA, SETUP_RETR) when a link must be reliable.
 #include <hal/error.hpp>
 #include <hal/radio.hpp>
 #include <hal/spi.hpp>
@@ -25,6 +28,8 @@
 #include <span>
 
 namespace erworks::hal::device {
+/// @addtogroup nrf24l01
+/// @{
 
 /// An nRF24L01+: a hal::packet_radio.
 /// @tparam Spi the bus.
@@ -162,7 +167,7 @@ private:
     }
     return b[1];
   }
-  // Polls STATUS (a NOP returns it) for a flag, then clears it.
+  /// Polls STATUS (a NOP returns it) for a flag, then clears it.
   static auto wait_status(std::uint8_t flag, milliseconds t) -> result<std::uint8_t> {
     auto const expired = Clock{}.deadline(t);
     while (true) {
@@ -181,4 +186,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

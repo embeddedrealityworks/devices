@@ -1,13 +1,16 @@
 #pragma once
 
-// InvenSense MPU-6050 accelerometer and gyroscope on I2C (0x68, or 0x69
-// with AD0 high). init() checks WHO_AM_I, wakes it on the X gyro's PLL and
-// sets +-2 g, +-250 °/s and the 44 Hz low-pass filter. Each read is one
-// big-endian burst from ACCEL_XOUT_H (0x3B).
-//
-//   using imu = hal::device::mpu6050<hal::i2c<mcu::i2c1>>;
-//   imu::init(10 * ms);
-//   auto a = imu::acceleration(10 * ms);   // mm/s², also angular_rate(), temperature()
+/// @defgroup mpu6050 MPU-6050 accelerometer, gyroscope
+/// InvenSense MPU-6050 accelerometer and gyroscope on I2C (0x68, or 0x69
+/// with AD0 high). init() checks WHO_AM_I, wakes it on the X gyro's PLL and
+/// sets +-2 g, +-250 °/s and the 44 Hz low-pass filter. Each read is one
+/// big-endian burst from ACCEL_XOUT_H (0x3B).
+///
+/// @code
+/// using imu = hal::device::mpu6050<hal::i2c<mcu::i2c1>>;
+/// imu::init(10 * ms);
+/// auto a = imu::acceleration(10 * ms);   // mm/s², also angular_rate(), temperature()
+/// @endcode
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
 #include <hal/sensor.hpp>
@@ -18,6 +21,8 @@
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup mpu6050
+/// @{
 
 /// An MPU-6050: an accelerometer, gyroscope and temperature_sensor.
 /// @tparam I2c the bus.
@@ -84,4 +89,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

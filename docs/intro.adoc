@@ -1,0 +1,28 @@
+== Drivers for chips on a bus
+
+Chips on I2C and SPI, written against the `hal` bus interfaces
+(`hal::i2c_bus`, `hal::spi_bus`), header-only, namespace
+`erworks::hal::device`. A driver is a type: the bus, the pins and the chip's
+address are its template parameters.
+
+=== Usage
+
+[source, meson]
+----
+devices_dep = subproject('devices').get_variable('devices_dep')
+----
+
+[source, cpp]
+----
+#include <hal/device/ssd1306.hpp>
+
+using oled = hal::device::ssd1306<hal::i2c<mcu::i2c1>>;  // address 0x3C
+oled::init();
+oled::frame f{};
+f.text(0, 0, "hello");
+oled::show(f);
+----
+
+Where `hal` has a concept for what the chip does (`hal::pixel_display`,
+`hal::dac_device`, `hal::flash_memory`...), the driver satisfies it, so code
+written for the concept takes an on-chip peripheral or a chip on a bus.

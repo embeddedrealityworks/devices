@@ -1,0 +1,11 @@
+== Tests
+
+The host tests in `tests/` check the bytes each driver puts on a mock bus:
+
+[source, sh]
+----
+meson setup build && meson test -C build
+----
+
+What a driver leaves out (interrupts, second touch point, CRC...) is noted
+at the top of its header and on its reference page.

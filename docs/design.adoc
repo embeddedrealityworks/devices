@@ -1,0 +1,17 @@
+== Design
+
+A chip's registers are groov groups whose bus is a transfer on the `hal` bus
+interface, so settings are groov writes.
+
+Register-addressed devices use the groov buses in `detail/groov_bus.hpp`:
+
+`i2c_regs<I2c, Address>`:: The register address, then the data.
+`st_spi_regs<Spi, Cs>`:: ST's SPI framing: an address byte with read and
+auto-increment bits, then the data.
+
+The SSD1306 takes commands instead of register writes: its group's register
+address is the opcode. The MCP48xx and MCP49xx have one 16-bit command word,
+so each channel is a write-only register.
+
+The TFTs share the MIPI DCS part (`detail/mipi_dcs.hpp`): commands, window,
+`fill`, `blit`, `text` and clipping. A driver adds only its `init()`.

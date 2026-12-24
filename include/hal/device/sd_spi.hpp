@@ -1,17 +1,20 @@
 #pragma once
 
-// SD card in SPI mode (SDSC v1/v2, SDHC, SDXC), SPI mode 0: a
-// hal::block_device, so fatfs runs on it.
-//
-//   using sd = hal::device::sd_spi<hal::spi<mcu::spi2, {.max_speed = 400'000 * Hz}>, cs, hal::clock>;
-//   sd::init(1000 * ms);     // the bus at 100-400 kHz until this returns
-//   // then the SPI may be set up again at up to 25 MHz
-//   fatfs::volume vol{sd{}};
-//
-// shortcut: the driver doesn't change the bus speed; the app inits the SPI
-// slow for init() and fast after. One block per command (CMD17/CMD24): fine
-// for files, slow for big transfers; CMD18/CMD25 when that matters. No CRC
-// (SPI mode has it off by default).
+/// @defgroup sd_spi SD card
+/// SD card in SPI mode (SDSC v1/v2, SDHC, SDXC), SPI mode 0: a
+/// hal::block_device, so fatfs runs on it.
+///
+/// @code
+/// using sd = hal::device::sd_spi<hal::spi<mcu::spi2, {.max_speed = 400'000 * Hz}>, cs, hal::clock>;
+/// sd::init(1000 * ms);     // the bus at 100-400 kHz until this returns
+/// // then the SPI may be set up again at up to 25 MHz
+/// fatfs::volume vol{sd{}};
+/// @endcode
+///
+/// shortcut: the driver doesn't change the bus speed; the app inits the SPI
+/// slow for init() and fast after. One block per command (CMD17/CMD24): fine
+/// for files, slow for big transfers; CMD18/CMD25 when that matters. No CRC
+/// (SPI mode has it off by default).
 #include <hal/block.hpp>
 #include <hal/error.hpp>
 #include <hal/spi.hpp>
@@ -23,14 +26,20 @@
 #include <span>
 
 namespace erworks::hal::device {
+/// @addtogroup sd_spi
+/// @{
 
+/// An SD card: a hal::block_device.
+/// @tparam Spi the bus.
+/// @tparam Cs the chip select pin.
+/// @tparam Clock times the waits.
 template <spi_bus Spi, auto Cs, monotonic_clock Clock>
 struct sd_spi {
-  static inline bool          block_addressed = false; // SDHC/SDXC: LBA, not bytes
+  static inline bool          block_addressed = false; ///< SDHC/SDXC: LBA, not bytes
   static inline std::uint32_t blocks          = 0;
 
-  // Identifies the card: CMD0, CMD8, ACMD41 until ready, CMD58, CSD.
-  // Error::absent for no card (or one that never answers).
+  /// Identifies the card: CMD0, CMD8, ACMD41 until ready, CMD58, CSD.
+  /// Error::absent for no card (or one that never answers).
   static auto init(milliseconds t) -> result<> {
     blocks = 0;
     auto const expired = Clock{}.deadline(t);
@@ -98,8 +107,10 @@ struct sd_spi {
     return {};
   }
 
+  /// The card's 512-byte blocks, known after init().
   static auto block_count() -> std::uint32_t { return blocks; }
 
+  /// Whole blocks from lba on; t is per block.
   static auto read(std::uint32_t lba, std::span<std::byte> out, milliseconds t) -> result<> {
     for (std::size_t i = 0; i < out.size() / block_size; ++i) {
       auto const r1 = command(17, address(lba + static_cast<std::uint32_t>(i)), t);
@@ -115,6 +126,7 @@ struct sd_spi {
     return {};
   }
 
+  /// Whole blocks from lba on; t is per block.
   static auto write(std::uint32_t lba, std::span<std::byte const> in, milliseconds t) -> result<> {
     for (std::size_t i = 0; i < in.size() / block_size; ++i) {
       auto const r1 = command(24, address(lba + static_cast<std::uint32_t>(i)), t);
@@ -148,7 +160,7 @@ struct sd_spi {
     return {};
   }
 
-  // Blocks from a CSD: v2 C_SIZE (bits 69:48), v1 C_SIZE, C_SIZE_MULT and READ_BL_LEN.
+  /// Blocks from a CSD: v2 C_SIZE (bits 69:48), v1 C_SIZE, C_SIZE_MULT and READ_BL_LEN.
   static constexpr auto capacity(std::array<std::uint8_t, 16> const &c) -> std::uint32_t {
     if ((c[0] >> 6U) == 1U) {
       std::uint32_t const c_size = (std::uint32_t{c[7]} & 0x3FU) << 16U |
@@ -169,7 +181,7 @@ private:
     return block_addressed ? lba : lba * block_size;
   }
 
-  // CS low, the command frame, then R1 within 8 bytes. CS stays low.
+  /// CS low, the command frame, then R1 within 8 bytes. CS stays low.
   static auto command(std::uint8_t cmd, std::uint32_t arg, milliseconds t) -> result<std::uint8_t> {
     Cs.write(false);
     // CRC only matters for CMD0 and CMD8 before CRC checking is off.
@@ -196,7 +208,7 @@ private:
     return std::unexpected(Error::timeout);
   }
 
-  // A data block: wait for the 0xFE token, the bytes, then the 2 CRC bytes.
+  /// A data block: wait for the 0xFE token, the bytes, then the 2 CRC bytes.
   static auto data_in(std::span<std::uint8_t> out, milliseconds t) -> result<> {
     auto const expired = Clock{}.deadline(t);
     std::array<std::uint8_t, 1> b{};
@@ -234,7 +246,7 @@ private:
     }
   }
 
-  // CS high and one more byte of clocks, so the card lets go of MISO.
+  /// CS high and one more byte of clocks, so the card lets go of MISO.
   static auto end(result<> r) -> result<> {
     Cs.write(true);
     std::array<std::uint8_t, 1> const ff{0xFF};
@@ -243,4 +255,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

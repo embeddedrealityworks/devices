@@ -1,13 +1,17 @@
 #pragma once
 
-// The classic public-domain 5x7 font, ASCII 0x20 (space) to 0x7E (~): five
-// columns per character, bit 0 the top row. Drawn with a column of space,
-// characters are 6 pixels apart.
+/// @defgroup font5x7 5x7 font
+/// The classic public-domain 5x7 font, ASCII 0x20 (space) to 0x7E (~): five
+/// columns per character, bit 0 the top row. Drawn with a column of space,
+/// characters are 6 pixels apart.
 #include <array>
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup font5x7
+/// @{
 
+/// The glyphs and their size.
 struct font5x7 {
   static constexpr unsigned width   = 5;
   static constexpr unsigned height  = 7;
@@ -15,7 +19,7 @@ struct font5x7 {
   static constexpr char     first   = 0x20;
   static constexpr char     last    = 0x7E;
 
-  // The columns of c; characters outside the font draw as '?'.
+  /// The columns of c; characters outside the font draw as '?'.
   static constexpr auto glyph(char c) -> std::array<std::uint8_t, width> const & {
     if (c < first or c > last) {
       c = '?';
@@ -125,4 +129,5 @@ struct font5x7 {
 
 static_assert(font5x7::glyphs.size() == 95);
 
+/// @}
 } // namespace erworks::hal::device

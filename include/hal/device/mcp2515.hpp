@@ -1,18 +1,21 @@
 #pragma once
 
-// Microchip MCP2515 CAN controller on SPI (mode 0 or 3, up to 10 MHz): a
-// hal::can_bus. Bit timing from the crystal at compile time; any frame is
-// received (masks open, RXB0 rolling over into RXB1); send() uses TXB0 and
-// waits until the frame is on the bus.
-//
-//   using can = hal::device::mcp2515<hal::spi<mcu::spi1>, cs, hal::clock,
-//                                     8'000'000, {.bitrate = 500'000 * Hz}>;
-//   can{}.init();
-//   can{}.send({.id = 0x123, .dlc = 2, .data = {1, 2}}, 10 * ms);
-//   auto f = can{}.receive(100 * ms);   // a can_frame, or Error::timeout
-//
-// shortcut: polled (no INT pin), one TX buffer, no filters; add them when a
-// node must keep up with a busy bus.
+/// @defgroup mcp2515 MCP2515 CAN controller
+/// Microchip MCP2515 CAN controller on SPI (mode 0 or 3, up to 10 MHz): a
+/// hal::can_bus. Bit timing from the crystal at compile time; any frame is
+/// received (masks open, RXB0 rolling over into RXB1); send() uses TXB0 and
+/// waits until the frame is on the bus.
+///
+/// @code
+/// using can = hal::device::mcp2515<hal::spi<mcu::spi1>, cs, hal::clock,
+///                                   8'000'000, {.bitrate = 500'000 * Hz}>;
+/// can{}.init();
+/// can{}.send({.id = 0x123, .dlc = 2, .data = {1, 2}}, 10 * ms);
+/// auto f = can{}.receive(100 * ms);   // a can_frame, or Error::timeout
+/// @endcode
+///
+/// shortcut: polled (no INT pin), one TX buffer, no filters; add them when a
+/// node must keep up with a busy bus.
 #include <hal/can.hpp>
 #include <hal/error.hpp>
 #include <hal/spi.hpp>
@@ -23,6 +26,8 @@
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup mcp2515
+/// @{
 
 /// The MCP2515's bit timing: N time quanta a bit, BRP, and the segments.
 struct mcp2515_timing {
@@ -227,4 +232,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

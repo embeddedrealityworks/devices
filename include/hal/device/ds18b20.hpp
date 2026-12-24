@@ -1,14 +1,17 @@
 #pragma once
 
-// Maxim DS18B20 temperature sensor, alone on a 1-Wire bus (skip ROM),
-// powered from VDD: 12 bits, 1/16 °C, up to 750 ms a conversion, which
-// temperature() waits out by polling the bus.
-//
-//   using probe = hal::device::ds18b20<my_onewire, hal::clock>;
-//   auto t = probe::temperature(1000 * ms);   // millicelsius
-//
-// shortcut: no parasite power (needs a strong pull-up during conversion)
-// and one device per bus (no ROM search); add both when a board needs them.
+/// @defgroup ds18b20 DS18B20 temperature
+/// Maxim DS18B20 temperature sensor, alone on a 1-Wire bus (skip ROM),
+/// powered from VDD: 12 bits, 1/16 °C, up to 750 ms a conversion, which
+/// temperature() waits out by polling the bus.
+///
+/// @code
+/// using probe = hal::device::ds18b20<my_onewire, hal::clock>;
+/// auto t = probe::temperature(1000 * ms);   // millicelsius
+/// @endcode
+///
+/// shortcut: no parasite power (needs a strong pull-up during conversion)
+/// and one device per bus (no ROM search); add both when a board needs them.
 #include <hal/error.hpp>
 #include <hal/onewire.hpp>
 #include <hal/sensor.hpp>
@@ -20,6 +23,8 @@
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup ds18b20
+/// @{
 
 /// A DS18B20: a temperature_sensor.
 /// @tparam Bus the 1-Wire bus.
@@ -71,4 +76,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

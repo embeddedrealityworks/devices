@@ -18,6 +18,11 @@ devices_dep = declare_dependency(
   dependencies: hal_dep,
   )
 
-if not meson.is_subproject() and not meson.is_cross_build()
-  subdir('tests')
+if not meson.is_subproject()
+  if get_option('tests') and not meson.is_cross_build()
+    subdir('tests')
+  endif
+  if get_option('docs')
+    subdir('docs')
+  endif
 endif

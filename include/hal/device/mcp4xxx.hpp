@@ -1,23 +1,28 @@
 #pragma once
 
-// Microchip MCP48xx / MCP49xx SPI DACs (mode 0 or 3, up to 20 MHz), one
-// driver for the family; a hal::dac_device, so used like an on-chip DAC:
-//
-//   constexpr hal::pin<mcu::gpiob, 12> dac_cs{};
-//   using dac = hal::device::mcp4802<hal::spi<mcu::spi2>, dac_cs>;
-//   dac::init();                                      // CS high
-//   auto r = dac{}.write_millivolts(0, 1000 * mV, 1 * ms);
-//
-// The parts differ in resolution, channels and reference (aliases below):
-//   MCP48x1 / MCP48x2   one / two channels, internal 2.048 V reference
-//   MCP49x1 / MCP49x2   one / two channels, VREF pin (optionally buffered)
-//   x = 0, 1, 2         8, 10, 12 bits
-// Each channel is a write-only groov register, a 16-bit command word sent
-// MSB first: bit 15 the channel (the register address; 0 on single-channel
-// parts), 14 VREF buffer (MCP49xx; don't care on MCP48xx), 13 gain 1x,
-// 12 active (not shut down), then the code left-aligned at bit 11 (8 bits
-// in 11-4, 10 bits in 11-2). /LDAC tied low: the output follows when CS
-// goes up.
+/// @defgroup mcp4xxx MCP48xx, MCP49xx DAC
+/// Microchip MCP48xx / MCP49xx SPI DACs (mode 0 or 3, up to 20 MHz), one
+/// driver for the family; a hal::dac_device, so used like an on-chip DAC:
+///
+/// @code
+/// constexpr hal::pin<mcu::gpiob, 12> dac_cs{};
+/// using dac = hal::device::mcp4802<hal::spi<mcu::spi2>, dac_cs>;
+/// dac::init();                                      // CS high
+/// auto r = dac{}.write_millivolts(0, 1000 * mV, 1 * ms);
+/// @endcode
+///
+/// The parts differ in resolution, channels and reference (aliases below):
+/// @verbatim
+/// MCP48x1 / MCP48x2   one / two channels, internal 2.048 V reference
+/// MCP49x1 / MCP49x2   one / two channels, VREF pin (optionally buffered)
+/// x = 0, 1, 2         8, 10, 12 bits
+/// @endverbatim
+/// Each channel is a write-only groov register, a 16-bit command word sent
+/// MSB first: bit 15 the channel (the register address; 0 on single-channel
+/// parts), 14 VREF buffer (MCP49xx; don't care on MCP48xx), 13 gain 1x,
+/// 12 active (not shut down), then the code left-aligned at bit 11 (8 bits
+/// in 11-4, 10 bits in 11-2). /LDAC tied low: the output follows when CS
+/// goes up.
 #include <hal/dac.hpp>
 #include <hal/device/detail/groov_bus.hpp>
 #include <hal/error.hpp>
@@ -35,23 +40,26 @@
 #include <type_traits>
 
 namespace erworks::hal::device {
+/// @addtogroup mcp4xxx
+/// @{
 
-enum class Mcp4xxxGain : std::uint8_t { x1, x2 }; // full scale vref or 2 vref
+enum class Mcp4xxxGain : std::uint8_t { x1, x2 }; ///< full scale vref or 2 vref
 
+/// Which part of the family, and how its reference is used.
 struct mcp4xxx_config {
-  unsigned    bits     = 12; // 8, 10 or 12
-  unsigned    channels = 2;  // 1 or 2
-  // MCP48xx: the internal 2.048 V; MCP49xx: the voltage on the VREF pin.
+  unsigned    bits     = 12; ///< 8, 10 or 12
+  unsigned    channels = 2;  ///< 1 or 2
+  /// MCP48xx: the internal 2.048 V; MCP49xx: the voltage on the VREF pin.
   millivolts  vref     = 2048 * mp_units::si::milli<mp_units::si::volt>;
   Mcp4xxxGain gain     = Mcp4xxxGain::x1;
-  bool        buffered = false; // MCP49xx: VREF input buffer on
+  bool        buffered = false; ///< MCP49xx: VREF input buffer on
 };
 
 namespace mcp4xxx_detail {
   template <typename Spi, auto Cs>
   struct bus {
-    // shortcut: a fixed timeout, a 16-bit transfer takes microseconds; pass
-    // dac_device's timeout through when a slow bus needs it.
+    /// shortcut: a fixed timeout, a 16-bit transfer takes microseconds; pass
+    /// dac_device's timeout through when a slow bus needs it.
     static constexpr milliseconds timeout =
       10 * mp_units::si::milli<mp_units::si::second>;
 
@@ -73,7 +81,7 @@ namespace mcp4xxx_detail {
                [](result<> r) { return detail::from_result(r); });
     }
 
-    // Write-only: no reads.
+    /// Write-only: no reads.
     template <stdx::ct_string, auto Mask>
     static auto read(std::uint16_t) -> async::sender auto {
       return async::just(decltype(Mask){});
@@ -95,6 +103,10 @@ namespace mcp4xxx_detail {
     groov::group<"mcp4xxx", Bus, channel<"a", 0, Bits>>>;
 } // namespace mcp4xxx_detail
 
+/// An MCP48xx or MCP49xx: a hal::dac_device. The aliases below name each part.
+/// @tparam Spi the bus.
+/// @tparam Cs the chip select pin.
+/// @tparam C the part and its reference.
 template <spi_bus Spi, auto Cs, mcp4xxx_config C>
 struct mcp4xxx : dac_base {
   static_assert(C.bits == 8 or C.bits == 10 or C.bits == 12,
@@ -109,10 +121,10 @@ struct mcp4xxx : dac_base {
   static constexpr auto regs = mcp4xxx_detail::group<
     mcp4xxx_detail::bus<Spi, Cs>, C.bits, C.channels>{};
 
-  // CS idles high; the pin and the SPI bus are the application's to set up.
+  /// CS idles high; the pin and the SPI bus are the application's to set up.
   static void init() { Cs.write(true); }
 
-  // Channel 0 is A, 1 is B (dual parts); the code is cut to bits.
+  /// Channel 0 is A, 1 is B (dual parts); the code is cut to bits.
   static auto write(unsigned channel, std::uint16_t code, milliseconds)
     -> result<> {
     using namespace groov::literals;
@@ -133,7 +145,7 @@ struct mcp4xxx : dac_base {
     return std::unexpected(Error::bus); // no such channel
   }
 
-  // The channel's output off (high impedance, 500 kOhm to ground).
+  /// The channel's output off (high impedance, 500 kOhm to ground).
   static auto shutdown(unsigned channel) -> result<> {
     using namespace groov::literals;
     if (channel == 0) {
@@ -148,7 +160,7 @@ struct mcp4xxx : dac_base {
   }
 };
 
-// The parts. MCP48xx: internal 2.048 V reference.
+/// The parts. MCP48xx: internal 2.048 V reference.
 template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4801 = mcp4xxx<Spi, Cs, {.bits = 8, .channels = 1, .gain = G}>;
 template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
@@ -162,7 +174,7 @@ using mcp4812 = mcp4xxx<Spi, Cs, {.bits = 10, .channels = 2, .gain = G}>;
 template <spi_bus Spi, auto Cs, Mcp4xxxGain G = Mcp4xxxGain::x1>
 using mcp4822 = mcp4xxx<Spi, Cs, {.bits = 12, .channels = 2, .gain = G}>;
 
-// MCP49xx: Vref is the voltage on the VREF pin(s).
+/// MCP49xx: Vref is the voltage on the VREF pin(s).
 template <spi_bus Spi, auto Cs, millivolts Vref,
           Mcp4xxxGain G = Mcp4xxxGain::x1, bool Buffered = false>
 using mcp4901 = mcp4xxx<Spi, Cs, {.bits = 8, .channels = 1, .vref = Vref,
@@ -188,4 +200,5 @@ template <spi_bus Spi, auto Cs, millivolts Vref,
 using mcp4922 = mcp4xxx<Spi, Cs, {.bits = 12, .channels = 2, .vref = Vref,
                                   .gain = G, .buffered = Buffered}>;
 
+/// @}
 } // namespace erworks::hal::device

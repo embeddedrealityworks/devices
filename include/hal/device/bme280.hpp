@@ -1,14 +1,17 @@
 #pragma once
 
-// Bosch BME280 temperature, pressure and humidity on I2C (0x76, or 0x77
-// with SDO high). init() checks the chip id, reads the factory trimming
-// and starts normal mode: x1 oversampling on all three, a sample every
-// 125 ms, no IIR filter. Each read is one 8-byte burst through Bosch's
-// integer compensation (datasheet 4.2.3, 8.2).
-//
-//   using air = hal::device::bme280<hal::i2c<mcu::i2c1>>;
-//   air::init(10 * ms);
-//   auto t = air::temperature(10 * ms);     // millicelsius, also pressure(), humidity()
+/// @defgroup bme280 BME280 temperature, pressure, humidity
+/// Bosch BME280 temperature, pressure and humidity on I2C (0x76, or 0x77
+/// with SDO high). init() checks the chip id, reads the factory trimming
+/// and starts normal mode: x1 oversampling on all three, a sample every
+/// 125 ms, no IIR filter. Each read is one 8-byte burst through Bosch's
+/// integer compensation (datasheet 4.2.3, 8.2).
+///
+/// @code
+/// using air = hal::device::bme280<hal::i2c<mcu::i2c1>>;
+/// air::init(10 * ms);
+/// auto t = air::temperature(10 * ms);     // millicelsius, also pressure(), humidity()
+/// @endcode
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
 #include <hal/sensor.hpp>
@@ -19,6 +22,8 @@
 #include <cstdint>
 
 namespace erworks::hal::device {
+/// @addtogroup bme280
+/// @{
 
 /// BME280 factory trimming (dig_T1... dig_H6).
 struct bme280_calibration {
@@ -155,4 +160,5 @@ private:
   }
 };
 
+/// @}
 } // namespace erworks::hal::device

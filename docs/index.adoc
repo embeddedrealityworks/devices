@@ -1,0 +1,19 @@
+= Devices
+:source-highlighter: rouge
+:rouge-style: base16.solarized
+:source-language: c++
+:toc: left
+
+include::intro.adoc[]
+
+include::devices.adoc[]
+
+include::design.adoc[]
+
+include::status.adoc[]
+
+ifdef::api[]
+== API reference
+
+The link:{api}/index.html[API reference] has one page per driver.
+endif::[]
