@@ -32,10 +32,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace erworks::hal::device::detail {
 
@@ -161,14 +163,14 @@ struct mipi_dcs {
     return with_chip_select(Cs, send(op, to_bytes(params...)));
   }
 
-  /// A reset pulse, then the wait until the panel takes commands. CS idles
-  /// high.
+  /// Reset held until the panel's supply is up (at power-on this runs within
+  /// milliseconds, and a panel reset too early stays white), then the wait
+  /// until the panel takes commands. CS idles high.
   template <auto Rst>
   static auto hardware_reset() -> async::sender auto {
     using namespace units;
-    return set_pin<Cs>(Level::high) | async::seq(set_pin<Rst>(Level::high)) |
-           async::seq(delay(1 * ms)) | async::seq(set_pin<Rst>(Level::low)) |
-           async::seq(delay(1 * ms)) | // 10 us minimum
+    return set_pin<Cs>(Level::high) | async::seq(set_pin<Rst>(Level::low)) |
+           async::seq(delay(100 * ms)) | // the panel itself needs 10 us
            async::seq(set_pin<Rst>(Level::high)) | async::seq(delay(120 * ms));
   }
 
@@ -217,8 +219,10 @@ private:
     unsigned                w, h;
     unsigned                x = 0, y = 0;
     std::array<buffer_t, 2> buffers{};
-    std::size_t             ready = 0; ///< The next chunk's bytes, 0: none.
-    unsigned                next  = 0; ///< Its buffer.
+    std::size_t             ready = 0;     ///< The next chunk's bytes, 0: none.
+    unsigned                next  = 0;     ///< Its buffer.
+    bool                    sent  = false; ///< Set when a chunk is out.
+    bool late = false; ///< The last chunk was out before the next was ready.
 
     [[nodiscard]] auto more() const -> bool {
       return ready != 0 or y < h;
@@ -239,15 +243,27 @@ private:
       ready = n;
     }
 
-    /// Sends the next chunk and encodes the one after it meanwhile.
+    /// Sends the next chunk and encodes the one after it meanwhile. When the
+    /// encoding ends last, the next step runs inside this one's start: after
+    /// that, one chunk goes out alone, so that the stack unwinds.
     auto send_next() -> async::sender auto {
-      if (ready == 0) { // the first
+      if (ready == 0) {
         encode();
       }
-      auto const out  = std::span<std::byte const>{buffers[next]}.first(ready);
-      next           ^= 1U;
-      return async::when_all(bus<Spi>.write(out), async::just_result_of([this] {
-                               encode();
+      auto const out   = std::span<std::byte const>{buffers[next]}.first(ready);
+      bool const alone = std::exchange(late, false);
+      next  ^= 1U;
+      ready  = 0;
+      sent   = false;
+      return async::when_all(bus<Spi>.write(out) | async::then([this] {
+                               std::atomic_ref{sent}.store(
+                                 true); // in the bus's interrupt
+                             }),
+                             async::just_result_of([this, alone] {
+                               if (not alone) {
+                                 encode();
+                                 late = std::atomic_ref{sent}.load();
+                               }
                              }));
     }
   };

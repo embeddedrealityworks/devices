@@ -42,7 +42,7 @@ auto main() -> int {
     [] {
       mock::reset();
       expect(mock::wait(lcd::init()).has_value());
-      expect(wire == "HRrR"
+      expect(wire == "HrR"
                      "Lc01dH"
                      "Lc11dH"
                      "Lc3Ad55H"

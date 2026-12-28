@@ -35,8 +35,11 @@ auto main() -> int {
   "init: reset pulse, sleep out, COLMOD 18 bit, MADCTL landscape, on"_test =
     [] {
       reset();
+      auto const start = mock::clock::time;
       expect(mock::wait(lcd::init()).has_value());
-      expect(wire == "HRrR"
+      // Reset low for 100 ms, 120 ms after it and 120 ms after sleep out.
+      expect(mock::clock::time - start >= 340 * mock::ms);
+      expect(wire == "HrR"
                      "Lc11dH"
                      "Lc3Ad66H"
                      "Lc36d28H"
