@@ -1,20 +1,23 @@
 #pragma once
 
 /// @defgroup hd44780 HD44780 character LCD
-/// HD44780 character LCD behind a PCF8574 I2C backpack (address 0x27, or 0x3F
-/// on PCF8574A boards), 4-bit mode: a hal::text_display.
+/// HD44780 character LCD behind a PCF8574 (@ref pcf8574) backpack (address
+/// 0x27, or 0x3F on PCF8574A boards), 4-bit mode: a hal::text_display.
 ///
 /// @code
-/// using lcd = hal::device::hd44780<bus>; // 16x2 at 0x27, bus: a hal::i2c
-/// lcd::init() | async::seq(lcd::cursor(0, 1)) |
+/// // 20x4 at 0x27 (just <bus>: 16x2), bus: a hal::i2c
+/// using lcd = hal::device::hd44780<bus, 0x27, 20, 4>;
+/// lcd::init() | async::seq(lcd::cursor(0, 3)) |
 ///   async::seq(lcd::write("hello"));
 /// @endcode
 ///
 /// The backpack's port: P0 RS, P1 RW (kept low), P2 EN, P3 backlight, P4-P7
-/// D4-D7. Each nibble is one I2C write of two port bytes, EN high then low;
-/// an I2C byte (90 us at 100 kHz) outlasts both the EN pulse (450 ns) and a
-/// command (37 us), so only clear and the power-on steps wait.
+/// D4-D7. Each nibble is one I2C write of three port bytes: EN low, high, low,
+/// as RS has to be there 60 ns before EN rises. An I2C byte (90 us at 100 kHz)
+/// outlasts both the EN pulse (450 ns) and a command (37 us), so only clear and
+/// the power-on steps wait.
 #include <hal/device/detail/bus.hpp>
+#include <hal/device/pcf8574.hpp>
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
@@ -87,8 +90,9 @@ struct hd44780 {
            });
   }
 
-  /// Characters from the cursor on (the module's ROM: ASCII 0x20 to 0x7D). s
-  /// must live until it completes.
+  /// Characters from the cursor on; past the end of a row they do not go to
+  /// the next one (20x4: row 0 goes on in row 2). (The module's ROM: ASCII 0x20
+  /// to 0x7D.) s must live until it completes.
   static auto write(std::string_view s) -> async::sender auto {
     return repeat_while(
       s,
@@ -109,8 +113,8 @@ private:
 
   static auto nibble(std::uint8_t n, bool data) -> async::sender auto {
     auto const port = n << 4U | backlight | (data ? rs : 0U);
-    return detail::i2c_write<I2c>(
-      Address, detail::to_bytes(port | en, port)); // falling EN latches
+    return pcf8574<I2c, Address>::write(port, port | en,
+                                        port); // falling EN latches
   }
 
   static auto byte(std::uint8_t b, bool data) -> async::sender auto {

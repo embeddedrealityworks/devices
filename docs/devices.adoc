@@ -29,7 +29,12 @@ scale)` draw straight to the panel; `init()` resets it. A `hal::pixel_display` o
 
 `hal::device::hd44780<I2c, Address = 0x27, Columns = 16, Rows = 2>`::
 `<hal/device/hd44780.hpp>`. Character LCDs behind a PCF8574 backpack,
-4-bit mode, a `hal::text_display`.
+4-bit mode, a `hal::text_display`. 20x4: `hd44780<bus, 0x27, 20, 4>`.
+
+=== I/O expanders
+
+`hal::device::pcf8574<I2c, Address = 0x20>`::
+`<hal/device/pcf8574.hpp>`. 8 pins (PCF8574A: 0x38 on); `write(pins)`, `read()`.
 
 === LEDs, PWM and touch
 

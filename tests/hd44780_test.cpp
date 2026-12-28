@@ -1,5 +1,5 @@
 // The HD44780 behind a PCF8574 on a mock I2C bus: the 4-bit init, each
-// nibble as EN high then low with the backlight on, cursor addresses.
+// nibble as EN low, high, low with the backlight on, cursor addresses.
 #include "mocks.hpp"
 
 #include <hal/device/hd44780.hpp>
@@ -18,10 +18,10 @@ using lcd  = hal::device::hd44780<mock::i2c>;
 using lcd4 = hal::device::hd44780<mock::i2c, 0x3F, 20, 4>;
 static_assert(hal::text_display<lcd>);
 
-// The two port bytes of a nibble: EN (0x04) high then low, backlight 0x08.
+// The port bytes of a nibble: EN (0x04) low, high, low, backlight 0x08.
 auto port(std::uint8_t n, bool rs) -> bytes {
   auto const p = static_cast<std::uint8_t>(n << 4U | 0x08U | (rs ? 1U : 0U));
-  return {static_cast<std::uint8_t>(p | 0x04U), p};
+  return {p, static_cast<std::uint8_t>(p | 0x04U), p};
 }
 } // namespace
 
@@ -56,6 +56,11 @@ auto main() -> int {
       expect(mock::to == 0x3F);
       expect(mock::sent ==
              std::vector<bytes>{port(0xD, false), port(4, false)});
+      mock::reset();
+      expect(mock::wait(lcd4::cursor(19, 2)).has_value()); // 0x80 | 0x27 = 0xA7
+      expect(mock::sent ==
+             std::vector<bytes>{port(0xA, false), port(7, false)});
+      expect(not mock::wait(lcd4::cursor(20, 0)).has_value());
       expect(not mock::wait(lcd::cursor(16, 0)).has_value());
       expect(not mock::wait(lcd::cursor(0, 2)).has_value());
     };
