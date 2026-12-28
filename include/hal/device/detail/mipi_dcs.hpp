@@ -13,6 +13,7 @@
 #include <fonts/font.hpp>
 #include <fonts/font_5x7.hpp>
 #include <hal/device/detail/bus.hpp>
+#include <hal/device/stored_font.hpp>
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/gpio.hpp>
@@ -114,36 +115,38 @@ struct mipi_dcs {
                    pixel            bg,
                    unsigned         scale = 1,
                    fonts::font font = fonts::font_5x7) -> async::sender auto {
-    unsigned const cw   = font.width * scale;
-    unsigned const ch   = font.height * scale;
-    unsigned const room = y + ch > height or x > width ? 0 : (width - x) / cw;
+    return for_each_char(
+      cursor{}, x, y, s, scale, font, [=](cursor &, char32_t c, rect cell) {
+        return draw_glyph(cell, font, font.glyph(c), scale, fg, bg);
+      });
+  }
 
-    struct cursor {
-      std::string_view left;
-      unsigned         x;
+  /// The same with a font in a memory, read a character at a time.
+  template <typename Memory, std::size_t GlyphBytes>
+  static auto text(unsigned                        x,
+                   unsigned                        y,
+                   std::string_view                s,
+                   pixel                           fg,
+                   pixel                           bg,
+                   unsigned                        scale,
+                   stored_font<Memory, GlyphBytes> font) -> async::sender auto {
+    struct state : cursor {
+      std::array<std::uint8_t, GlyphBytes> glyph;
     };
 
-    auto const     fits = fonts::first_chars(s, room);
-    unsigned const end  = x + static_cast<unsigned>(fonts::length(fits)) * cw;
-    return repeat_while(
-             cursor{fits, x},
-             [](cursor const &c) {
-               return not c.left.empty();
-             },
-             [=](cursor &c) {
-               auto const *const glyph = font.glyph(fonts::next_char(c.left));
-               rect const        cell{static_cast<std::int16_t>(c.x),
-                                      static_cast<std::int16_t>(y),
-                                      static_cast<std::uint16_t>(cw),
-                                      static_cast<std::uint16_t>(ch)};
-               c.x += cw;
-               return draw(cell, [=](unsigned px, unsigned py) {
-                 return font.lit(glyph, px / scale, py / scale) ? fg : bg;
-               });
-             }) |
-           async::then([end] {
-             return end;
-           });
+    return check(font.shape.glyph_bytes() <= GlyphBytes, Error::denied) |
+           async::seq(for_each_char(
+             state{}, x, y, s, scale, font.shape,
+             [=](state &t, char32_t c, rect cell) {
+               auto const at = font.address +
+                               static_cast<std::uint32_t>(font.shape.offset(c));
+               auto const glyph =
+                 std::span{t.glyph}.first(font.shape.glyph_bytes());
+               return sealed(
+                        bus<Memory>.read(at, std::as_writable_bytes(glyph))) |
+                      async::seq(draw_glyph(cell, font.shape, t.glyph.data(),
+                                            scale, fg, bg));
+             }));
   }
 
   static constexpr std::uint8_t swreset    = 0x01;
@@ -175,6 +178,58 @@ struct mipi_dcs {
   }
 
 private:
+  /// The text still to draw and where.
+  struct cursor {
+    std::string_view left{};
+    unsigned         x = 0;
+  };
+
+  /// step(state, character, its cell) for each character of s that fits before
+  /// the right edge; completes with the x after the last one.
+  template <typename State>
+  static auto for_each_char(State            state,
+                            unsigned         x,
+                            unsigned         y,
+                            std::string_view s,
+                            unsigned         scale,
+                            fonts::font      shape,
+                            auto             step) -> async::sender auto {
+    unsigned const cw   = shape.width * scale;
+    unsigned const ch   = shape.height * scale;
+    unsigned const room = y + ch > height or x > width ? 0 : (width - x) / cw;
+    state.left          = fonts::first_chars(s, room);
+    state.x             = x;
+    unsigned const end =
+      x + static_cast<unsigned>(fonts::length(state.left)) * cw;
+    return repeat_while(
+             state,
+             [](State const &c) {
+               return not c.left.empty();
+             },
+             [=](State &c) {
+               rect const cell{static_cast<std::int16_t>(c.x),
+                               static_cast<std::int16_t>(y),
+                               static_cast<std::uint16_t>(cw),
+                               static_cast<std::uint16_t>(ch)};
+               c.x += cw;
+               return step(c, fonts::next_char(c.left), cell);
+             }) |
+           async::then([end] {
+             return end;
+           });
+  }
+
+  static auto draw_glyph(rect                cell,
+                         fonts::font         font,
+                         std::uint8_t const *glyph,
+                         unsigned            scale,
+                         pixel               fg,
+                         pixel               bg) -> async::sender auto {
+    return draw(cell, [=](unsigned px, unsigned py) {
+      return font.lit(glyph, px / scale, py / scale) ? fg : bg;
+    });
+  }
+
   /// DC low for the opcode, high for its parameters; CS is the caller's.
   template <std::size_t N>
   static auto send(std::uint8_t op, std::array<std::byte, N> const &params)

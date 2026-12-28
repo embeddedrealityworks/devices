@@ -27,6 +27,11 @@ scale)` draw straight to the panel; `init()` resets it. A `hal::pixel_display` o
 `hal::pixel_display`. Both TFTs share the MIPI DCS part
 (`detail/mipi_dcs.hpp`): window, `fill`, `blit`, `text`, clipping.
 
+`hal::device::stored_font<Memory, GlyphBytes = 256>`::
+
+`<hal/device/stored_font.hpp>`. A font for the TFTs' `text()` whose bitmap is in
+an EEPROM or another `hal::flash_memory`, read a character at a time.
+
 `hal::device::hd44780<I2c, Address = 0x27, Columns = 16, Rows = 2>`::
 `<hal/device/hd44780.hpp>`. Character LCDs behind a PCF8574 backpack,
 4-bit mode, a `hal::text_display`. 20x4: `hd44780<bus, 0x27, 20, 4>`.
