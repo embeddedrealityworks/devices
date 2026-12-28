@@ -23,13 +23,17 @@ namespace erworks::hal::device {
 /// @{
 
 /// @tparam Memory where the bitmap is.
-/// @tparam GlyphBytes the RAM for a character: enough for the largest font used
-/// with it (32x64 takes 256, 44x64 384). text() refuses a larger one with
-/// Error::denied. Fonts of the same type share the code that draws them.
+/// @tparam GlyphBytes the RAM for a character, taken twice: enough for the
+/// largest font used with it (32x64 takes 256, 44x64 384). text() refuses a
+/// larger one with Error::denied. Fonts of the same type share the code that
+/// draws them.
 template <flash_memory Memory, std::size_t GlyphBytes = 256>
 struct stored_font {
   fonts::font   shape;       ///< The font without its bitmap.
   std::uint32_t address = 0; ///< The bitmap's first byte.
+  /// Reads the next character while one is drawn. Only for a memory on another
+  /// bus than the display: on the same one the transfers would mix.
+  bool          own_bus = false;
 };
 
 /// @}

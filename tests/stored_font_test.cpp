@@ -97,6 +97,21 @@ auto main() -> int {
     expect(x.has_value() and y.has_value() and *x == *y and *x == 99U);
     expect(mock::wire == want and want.size() > 16U * 12 * 6 * 4);
     expect(1000 - reads_left == 16_i); // one a character
+
+    // Read ahead: the same, and sooner.
+    auto const taken = [&](auto f) {
+      reads_left       = 1000;
+      auto const start = mock::clock::time;
+      mock::reset();
+      auto const r = mock::wait(lcd::text(3, 1, s, white, black, 1, f));
+      expect(r.has_value() and mock::wire == want);
+      expect(1000 - reads_left == 16_i);
+      return (mock::clock::time - start).numerical_value_in(mock::ms);
+    };
+    auto ahead      = font;
+    ahead.own_bus   = true;
+    auto const slow = taken(font), fast = taken(ahead);
+    expect(fast + 15U <= slow) << fast << slow; // all reads but the first
   };
 
   "a font with only some characters"_test = [] {
@@ -135,5 +150,15 @@ auto main() -> int {
     expect(not r and r.error() == hal::Error::nack);
     expect(mock::wire.ends_with("H") and
            std::ranges::count(mock::wire, 'L') == 1_i); // 'a' only
+
+    // Read ahead: 'b' fails while 'a' is drawn, and chip select goes up.
+    auto ahead    = font;
+    ahead.own_bus = true;
+    reads_left    = 1;
+    mock::reset();
+    auto const q = mock::wait(lcd::text(0, 0, "abc", white, black, 1, ahead));
+    expect(not q and q.error() == hal::Error::nack);
+    expect(mock::wire.ends_with("H") and
+           std::ranges::count(mock::wire, 'L') == 1_i);
   };
 }

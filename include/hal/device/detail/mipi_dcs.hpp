@@ -131,21 +131,38 @@ struct mipi_dcs {
                    unsigned                        scale,
                    stored_font<Memory, GlyphBytes> font) -> async::sender auto {
     struct state : cursor {
-      std::array<std::uint8_t, GlyphBytes> glyph;
+      std::array<std::array<std::uint8_t, GlyphBytes>, 2> glyphs;
+
+      unsigned now   = 0;     ///< The glyph to draw.
+      bool     ahead = false; ///< It is read already.
     };
 
+    auto const read = [font](std::span<std::uint8_t> glyph, char32_t c) {
+      return sealed(bus<Memory>.read(
+        font.address + static_cast<std::uint32_t>(font.shape.offset(c)),
+        std::as_writable_bytes(glyph.first(font.shape.glyph_bytes()))));
+    };
     return check(font.shape.glyph_bytes() <= GlyphBytes, Error::denied) |
            async::seq(for_each_char(
              state{}, x, y, s, scale, font.shape,
              [=](state &t, char32_t c, rect cell) {
-               auto const at = font.address +
-                               static_cast<std::uint32_t>(font.shape.offset(c));
-               auto const glyph =
-                 std::span{t.glyph}.first(font.shape.glyph_bytes());
-               return sealed(
-                        bus<Memory>.read(at, std::as_writable_bytes(glyph))) |
-                      async::seq(draw_glyph(cell, font.shape, t.glyph.data(),
-                                            scale, fg, bg));
+               std::span const glyph  = t.glyphs[t.now];
+               std::span const other  = t.glyphs[t.now ^ 1U];
+               bool const      had    = t.ahead;
+               t.ahead                = font.own_bus and not t.left.empty();
+               t.now                 ^= t.ahead ? 1U : 0U;
+               return async::make_optional_sender(not had,
+                                                  [=] {
+                                                    return read(glyph, c);
+                                                  }) |
+                      async::seq(async::when_all(
+                        draw_glyph(cell, font.shape, glyph.data(), scale, fg,
+                                   bg),
+                        async::make_optional_sender(
+                          t.ahead, [=, left = t.left] {
+                            auto rest = left;
+                            return read(other, fonts::next_char(rest));
+                          })));
              }));
   }
 
