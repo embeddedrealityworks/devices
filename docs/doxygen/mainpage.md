@@ -2,7 +2,7 @@
 
 One page per header:
 
-- Displays: @ref ssd1306, @ref sh1106, @ref ili9488, @ref st7789, @ref hd44780; shared: @ref mipi_dcs, @ref font5x7
+- Displays: @ref ssd1306, @ref sh1106, @ref ili9488, @ref st7789, @ref hd44780; shared: @ref mipi_dcs
 - LEDs, PWM and touch: @ref ws2812, @ref pca9685, @ref ft6206
 - I/O expanders: @ref pcf8574
 - Sensors: @ref bme280, @ref ds18b20, @ref mpu6050, @ref lsm303agr, @ref i3g4250d

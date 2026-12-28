@@ -5,9 +5,14 @@
 #include <hal/device/ili9488.hpp>
 
 #include <boost/ut.hpp>
+#include <fonts/spleen_6x12.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <format>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace hal = erworks::hal;
 using namespace hal::units;
@@ -72,6 +77,36 @@ auto main() -> int {
     expect(wire.size() == 1 + 12 + 12 + 4 + 100 * 6 + 1) << wire.size();
   };
 
+  "blit: every pixel in order, over several chunks"_test = [] {
+    std::vector<hal::rgb888> px;
+    std::string              want = "Lc2Ad00000081c2Bd00000001c2Cd";
+    for (unsigned i = 0; i < 260; ++i) {
+      px.push_back(
+        {static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i >> 8U), 7});
+      want += std::format("{:02X}{:02X}07", i & 0xFFU, i >> 8U);
+    }
+    reset();
+    expect(mock::wait(lcd::blit(hal::rect{0, 0, 130, 2}, px)).has_value());
+    expect(wire == want + "H");
+  };
+
+  "each chunk is encoded while the one before is sent"_test = [] {
+    static std::vector<hal::rgb888> px;
+    static std::string              sent;
+    px.assign(4 * 64 + 1, {1, 1, 1});
+    reset();
+    // Changes the pixels while a chunk is sent: too late for the next one.
+    mock::on_write = [](std::span<std::uint8_t const> tx) {
+      if (tx.size() != 1 and tx.size() != 4) { // not a command or its window
+        sent += std::format("{}:{}-{} ", tx.size(), tx.front(), tx.back());
+        auto const v = static_cast<std::uint8_t>(px[0].r + 1);
+        std::ranges::fill(px, hal::rgb888{v, v, v});
+      }
+    };
+    expect(mock::wait(lcd::blit(hal::rect{0, 0, 257, 1}, px)).has_value());
+    expect(sent == "192:1-1 192:1-1 192:2-2 192:3-3 3:4-4 ") << sent;
+  };
+
   "pixel_display fill: the same bytes as the old fill"_test = [] {
     reset();
     expect(mock::wait(lcd::fill(hal::rect{1, 2, 2, 1}, {0x12, 0x34, 0x56}))
@@ -109,5 +144,25 @@ auto main() -> int {
     auto const y = mock::wait(lcd::text(0, 0, "a", lcd::white, lcd::black, 2));
     expect(y.has_value() and *y == 12U);
     expect(wire.starts_with("Lc2Ad0000000Bc2Bd0000000F")) << wire;
+  };
+
+  "text: another font, UTF-8, cut at the edge by characters"_test = [] {
+    namespace fonts = erworks::fonts;
+    reset();
+    // 6x12 cells, room for two: U+00E4 is two bytes but one cell.
+    auto const x =
+      mock::wait(lcd::text(480 - 13, 0, "\u00E4\u00F6x", lcd::white, lcd::black,
+                           1, fonts::spleen_6x12));
+    expect(x.has_value() and *x == 479U) << *x;
+    std::string px;
+    for (unsigned y = 0; y < 12; ++y) {
+      for (unsigned c = 0; c < 6; ++c) {
+        bool const on =
+          fonts::spleen_6x12.lit(fonts::spleen_6x12.glyph(U'\u00E4'), c, y);
+        px += on ? "FFFFFF" : "000000";
+      }
+    }
+    expect(wire.starts_with("Lc2Ad01D301D8c2Bd0000000Bc2Cd" + px + "H"));
+    expect(wire.size() == 2 * (px.size() + 30)) << wire.size();
   };
 }

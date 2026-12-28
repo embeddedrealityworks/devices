@@ -4,6 +4,7 @@
 #include <hal/device/ssd1306.hpp>
 
 #include <boost/ut.hpp>
+#include <fonts/spleen_6x12.hpp>
 
 #include <cstdint>
 #include <span>
@@ -99,5 +100,9 @@ auto main() -> int {
     oled::frame h{};
     h.text(0, 0, "\x01");
     expect(h.bytes[1] == 0x02 and h.bytes[3] == 0x51);
+    // Another font: a 6x12 cell for the degree sign's two bytes.
+    oled::frame k{};
+    expect(k.text(0, 0, "\u00B0", erworks::fonts::spleen_6x12) == 6_u);
+    expect(k.bytes != oled::frame{}.bytes);
   };
 }

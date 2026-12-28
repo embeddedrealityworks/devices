@@ -8,9 +8,11 @@
 ///
 /// Pixels go out as the panel's interface format: rgb888 as 3 bytes (18-bit
 /// mode, the panel keeps the top 6 bits), rgb565 as 2 bytes, high first.
-/// Pixels are sent in chunks of 64, encoded one chunk ahead of the bus.
+/// Pixels are sent in chunks of 64; while one is on the bus the next is
+/// encoded.
+#include <fonts/font.hpp>
+#include <fonts/font_5x7.hpp>
 #include <hal/device/detail/bus.hpp>
-#include <hal/device/font5x7.hpp>
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/gpio.hpp>
@@ -21,10 +23,12 @@
 
 #include <async/concepts.hpp>
 #include <async/just.hpp>
+#include <async/just_result_of.hpp>
 #include <async/let_value.hpp>
 #include <async/sequence.hpp>
 #include <async/then.hpp>
 #include <async/variant_sender.hpp>
+#include <async/when_all.hpp>
 
 #include <algorithm>
 #include <array>
@@ -96,18 +100,20 @@ struct mipi_dcs {
                 c);
   }
 
-  /// 5x7 text from (x, y), the top left, scale pixels a font pixel, on its
-  /// background (each character cell is drawn whole, 6x8 font pixels).
-  /// Completes with the x after the last character; text past the right edge is
-  /// left out. s must live until then.
+  /// UTF-8 text from (x, y), the top left, scale pixels a font pixel, on its
+  /// background (each character cell is drawn whole). Completes with the x
+  /// after the last character; text past the right edge is left out. s must
+  /// live until then.
+  /// @param font from the fonts subproject.
   static auto text(unsigned         x,
                    unsigned         y,
                    std::string_view s,
                    pixel            fg,
                    pixel            bg,
-                   unsigned         scale = 1) -> async::sender auto {
-    unsigned const cw   = font5x7::advance * scale;
-    unsigned const ch   = (font5x7::height + 1) * scale;
+                   unsigned         scale = 1,
+                   fonts::font font = fonts::font_5x7) -> async::sender auto {
+    unsigned const cw   = font.width * scale;
+    unsigned const ch   = font.height * scale;
     unsigned const room = y + ch > height or x > width ? 0 : (width - x) / cw;
 
     struct cursor {
@@ -115,28 +121,22 @@ struct mipi_dcs {
       unsigned         x;
     };
 
-    auto const     fits = s.substr(0, room);
-    unsigned const end  = x + static_cast<unsigned>(fits.size()) * cw;
+    auto const     fits = fonts::first_chars(s, room);
+    unsigned const end  = x + static_cast<unsigned>(fonts::length(fits)) * cw;
     return repeat_while(
              cursor{fits, x},
              [](cursor const &c) {
                return not c.left.empty();
              },
              [=](cursor &c) {
-               auto const *const columns = &font5x7::glyph(c.left.front());
+               auto const *const glyph = font.glyph(fonts::next_char(c.left));
                rect const        cell{static_cast<std::int16_t>(c.x),
                                       static_cast<std::int16_t>(y),
                                       static_cast<std::uint16_t>(cw),
                                       static_cast<std::uint16_t>(ch)};
-               c.left.remove_prefix(1);
                c.x += cw;
                return draw(cell, [=](unsigned px, unsigned py) {
-                 unsigned const col = px / scale;
-                 unsigned const row = py / scale;
-                 bool const     on  = col < font5x7::width and
-                                      row < font5x7::height and
-                                      (((*columns)[col] >> row) & 1U);
-                 return on ? fg : bg;
+                 return font.lit(glyph, px / scale, py / scale) ? fg : bg;
                });
              }) |
            async::then([end] {
@@ -206,24 +206,29 @@ private:
             static_cast<std::uint16_t>(y1 - y0)};
   }
 
-  /// The pixels still to send, and the chunk on the bus.
+  /// The pixels still to send, the chunk on the bus and the next one.
   template <typename PixelAt>
   struct painting {
     static constexpr std::size_t pixel_bytes = dcs_bytes(pixel{}).size();
 
-    PixelAt                                    pixel_at;
-    unsigned                                   w, h;
-    unsigned                                   x = 0, y = 0;
-    std::array<std::byte, chunk * pixel_bytes> buffer{};
+    using buffer_t = std::array<std::byte, chunk * pixel_bytes>;
+
+    PixelAt                 pixel_at;
+    unsigned                w, h;
+    unsigned                x = 0, y = 0;
+    std::array<buffer_t, 2> buffers{};
+    std::size_t             ready = 0; ///< The next chunk's bytes, 0: none.
+    unsigned                next  = 0; ///< Its buffer.
 
     [[nodiscard]] auto more() const -> bool {
-      return y < h;
+      return ready != 0 or y < h;
     }
 
-    /// The next chunk's bytes, in buffer.
-    auto encode() -> std::span<std::byte const> {
-      std::size_t n = 0;
-      for (; more() and n < buffer.size(); n += pixel_bytes) {
+    /// Fills the next chunk's buffer.
+    void encode() {
+      auto       &buffer = buffers[next];
+      std::size_t n      = 0;
+      for (; y < h and n < buffer.size(); n += pixel_bytes) {
         std::ranges::copy(dcs_bytes(pixel_at(x, y)),
                           buffer.begin() + static_cast<std::ptrdiff_t>(n));
         if (++x == w) {
@@ -231,7 +236,19 @@ private:
           ++y;
         }
       }
-      return std::span{buffer}.first(n);
+      ready = n;
+    }
+
+    /// Sends the next chunk and encodes the one after it meanwhile.
+    auto send_next() -> async::sender auto {
+      if (ready == 0) { // the first
+        encode();
+      }
+      auto const out  = std::span<std::byte const>{buffers[next]}.first(ready);
+      next           ^= 1U;
+      return async::when_all(bus<Spi>.write(out), async::just_result_of([this] {
+                               encode();
+                             }));
     }
   };
 
@@ -252,7 +269,7 @@ private:
                   return p.more();
                 },
                 [](state &p) {
-                  return bus<Spi>.write(p.encode());
+                  return p.send_next();
                 })));
     });
   }

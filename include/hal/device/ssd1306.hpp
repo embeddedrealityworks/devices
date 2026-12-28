@@ -19,8 +19,9 @@
 /// embedded set, the value is ORed into the opcode (display on: 0xAE | 1),
 /// otherwise the opcode is followed by the value's bytes, low byte first.
 /// Pixels are not registers: show() sends a frame buffer as display data.
+#include <fonts/font.hpp>
+#include <fonts/font_5x7.hpp>
 #include <hal/device/detail/bus.hpp>
-#include <hal/device/font5x7.hpp>
 #include <hal/display.hpp>
 #include <hal/error.hpp>
 #include <hal/i2c.hpp>
@@ -159,19 +160,23 @@ namespace ssd1306_detail {
                      : static_cast<std::uint8_t>(b & ~bit);
     }
 
-    /// 5x7 text from (x, y), the top left; lit pixels only, so it draws over
+    /// UTF-8 text from (x, y), the top left; lit pixels only, so it draws over
     /// what is there. Returns the x after the last character.
-    auto text(unsigned x, unsigned y, std::string_view s) -> unsigned {
-      for (char const c : s) {
-        auto const &columns = font5x7::glyph(c);
-        for (unsigned i = 0; i < font5x7::width; ++i) {
-          for (unsigned row = 0; row < font5x7::height; ++row) {
-            if ((columns[i] >> row) & 1U) {
-              set(x + i, y + row);
+    /// @param font from the fonts subproject.
+    auto text(unsigned         x,
+              unsigned         y,
+              std::string_view s,
+              fonts::font      font = fonts::font_5x7) -> unsigned {
+      while (not s.empty()) {
+        auto const *const glyph = font.glyph(fonts::next_char(s));
+        for (unsigned row = 0; row < font.height; ++row) {
+          for (unsigned column = 0; column < font.width; ++column) {
+            if (font.lit(glyph, column, row)) {
+              set(x + column, y + row);
             }
           }
         }
-        x += font5x7::advance;
+        x += font.width;
       }
       return x;
     }

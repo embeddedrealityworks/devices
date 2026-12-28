@@ -158,6 +158,7 @@ struct pin_to : hal::gpio {
 // SPI bytes as two hex digits; pins as the letters they are given.
 inline std::string wire;
 inline unsigned    writes_left = ~0U; // fail the SPI write after this many
+inline void (*on_write)(std::span<std::uint8_t const>) = nullptr; // sees each
 
 inline void put_hex(std::uint8_t b) {
   constexpr char digits[]  = "0123456789ABCDEF";
@@ -171,6 +172,9 @@ using spi = spi_to<[](std::span<std::uint8_t const> tx,
     return std::unexpected(hal::Error::timeout);
   }
   std::ranges::for_each(tx, put_hex);
+  if (on_write != nullptr) {
+    on_write(tx);
+  }
   return {};
 }>;
 
@@ -205,6 +209,7 @@ using i2c = i2c_to<[](std::uint8_t                  address,
 inline void reset() {
   wire.clear();
   writes_left = ~0U;
+  on_write    = nullptr;
   sent.clear();
   replies.clear();
   outcome = {};

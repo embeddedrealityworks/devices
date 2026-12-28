@@ -7,8 +7,8 @@
 register address is the opcode; flag commands OR their value into it), so
 settings are groov writes: `oled::write("invert.on"_f = true)`. `init()`
 runs the power-on sequence, `show(frame)` sends a frame buffer, drawn with
-`set(x, y)` and `text(x, y, "...")` (`<hal/device/font5x7.hpp>`, ASCII
-0x20 to 0x7E).
+`set(x, y)` and `text(x, y, "...")` in any font of the `fonts`
+subproject.
 
 `hal::device::sh1106<I2c, Address = 0x3C>`::
 `<hal/device/sh1106.hpp>`. The
